@@ -1957,9 +1957,12 @@
       }
       show.armed = !tl.playing;
       renderScenePads();
+      if (pendingDemoShow) { pendingDemoShow = false; loadDemoShow(); }
     }
     if (!r) showRoom = null;
   };
+  // The 500 ms interval registered earlier holds the original checkRoom, so poll the wrapper separately.
+  setInterval(checkRoom, 250);
 
   // transport state -> armed flag
   var _playShow = play, _pauseShow = pause, _stopShow = stop;
@@ -2026,8 +2029,12 @@
       return s;
     });
   }
+  var pendingDemoShow = false;
   function loadDemoShow() {
     if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    // Room timeline init (checkRoom) runs once settings arrive; if the demo is loaded before that,
+    // remember it and reload it right after init so the init reset cannot clobber scene durations.
+    pendingDemoShow = showRoom !== CLAdmin.getRoom();
     if (tl.playing) { tl.playing = false; stopAudio(); }
     adoptScenes(demoShowScenes(), 0);
     markChanged();
