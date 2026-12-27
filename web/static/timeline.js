@@ -1,0 +1,544 @@
+/* global CL, CLAdmin */
+// Music sync + time-coded show timeline. Audio is decoded locally only
+// (file input -> ArrayBuffer -> AudioContext.decodeAudioData). No microphone,
+// no getUserMedia, no upload.
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var tl = { cues: [], duration: 30, pos: 0, playing: false, speed: 1, loop: false, mode: "sim", lastTick: 0, activeIdx: -1, sel: -1 };
+  var audio = { ctx: null, buffer: null, source: null, analyser: null, startedAt: 0, offset: 0, name: "", peaks: null, sections: null, bpm: 0 };
+  var liveBeatLast = 0, liveBeatOn = false, beatArmed = true, bassAvg = 0;
+  var lastRoom = null;
+
+  function fmt(s) {
+    s = Math.max(0, s || 0);
+    var m = Math.floor(s / 60), r = s - m * 60;
+    return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r.toFixed(1);
+  }
+  function tlMsg(t) { $("tlMsg").textContent = t || ""; if (t) setTimeout(function () { if ($("tlMsg").textContent === t) $("tlMsg").textContent = ""; }, 3500); }
+  function uid() { return "t" + Math.random().toString(36).slice(2, 9); }
+  function settings() { return (window.CLAdmin && CLAdmin.getSettings()) || { layoutMode: "floorplan", layoutPreset: "zones4" }; }
+  function zoneIds() { return CL.layout(settings()).cells.map(function (c) { return c.id; }); }
+
+  // ---------------- default demo timeline (30s) ----------------
+  function demoTimeline() {
+    var ids = zoneIds();
+    var cross = {}, alt = {};
+    CL.layout(settings()).cells.forEach(function (c) {
+      var even = (c.row + c.col) % 2 === 0;
+      cross[c.id] = even ? { effect: "pulse", color: "#FF2D55", color2: "#FFFFFF", bpm: 120, hz: 2, speed: 1 } : { effect: "pulse", color: "#0A84FF", color2: "#FFFFFF", bpm: 60, hz: 2, speed: 1 };
+      alt[c.id] = even ? { effect: "twinkle", color: "#1B2A6B", color2: "#FFFFFF", bpm: 60, hz: 2, speed: 1.2 } : { effect: "solid", color: "#FFD60A", color2: "#FFFFFF", bpm: 60, hz: 2, speed: 1 };
+    });
+    void ids;
+    return [
+      { id: uid(), start: 0, label: "오프닝 별빛", command: { effect: "twinkle", color: "#1B2A6B", color2: "#FFFFFF", speed: 1 } },
+      { id: uid(), start: 6, label: "구역 교차 펄스", command: { effect: "per_zone", zonePrograms: cross } },
+      { id: uid(), start: 12, label: "무대 파동", command: { effect: "ripple", color: "#00E5FF", color2: "#05051A", speed: 1.2 } },
+      { id: uid(), start: 18, label: "구역 교차 별빛", command: { effect: "per_zone", zonePrograms: alt } },
+      { id: uid(), start: 23, label: "무지개 웨이브", command: { effect: "rainbow", speed: 1.5, direction: "lr", spread: "zones" } },
+      { id: uid(), start: 28, label: "암전", command: { effect: "blackout" } }
+    ];
+  }
+
+  function sortCues() { tl.cues.sort(function (a, b) { return a.start - b.start; }); }
+
+  function cueAt(t) {
+    var idx = -1;
+    for (var i = 0; i < tl.cues.length; i++) if (tl.cues[i].start <= t + 1e-6) idx = i;
+    return idx;
+  }
+
+  function stateFromCue(cue, t) {
+    var c = cue.command || {};
+    return {
+      effect: c.effect, color: c.color || "#FFFFFF", color2: c.color2 || "#1E3AFF", bpm: c.bpm || 60, hz: Math.min(c.hz || 2, 3),
+      speed: c.speed || 1, direction: c.direction || "fb", spread: c.spread || "zones", zoneColors: c.zoneColors || {},
+      zonePrograms: c.zonePrograms || {}, startedAtMs: (t - cue.start) * 1000, revision: 1
+    };
+  }
+
+  // ---------------- rendering ----------------
+  function renderRuler() {
+    var r = $("tlRuler"); r.textContent = "";
+    var step = tl.duration <= 30 ? 5 : tl.duration <= 90 ? 10 : tl.duration <= 300 ? 30 : 60;
+    for (var s = 0; s <= tl.duration + 1e-6; s += step) {
+      var el = document.createElement("span");
+      el.className = "tick";
+      el.style.left = (s / tl.duration * 100) + "%";
+      var m = Math.floor(s / 60), ss = Math.floor(s % 60);
+      el.textContent = (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss;
+      r.appendChild(el);
+    }
+  }
+
+  var COLORS = { solid: "#6b7280", gradient: "#a855f7", pulse: "#f59e0b", strobe: "#ef4444", zones: "#10b981", wave: "#3b82f6", ripple: "#06b6d4", rainbow: "#ec4899", twinkle: "#6366f1", blackout: "#111827", per_zone: "#f97316" };
+
+  function renderCues() {
+    sortCues();
+    var box = $("tlCues"); box.textContent = "";
+    tl.cues.forEach(function (c, i) {
+      var end = i + 1 < tl.cues.length ? tl.cues[i + 1].start : tl.duration;
+      var el = document.createElement("div");
+      el.className = "tl-cue" + (i === tl.sel ? " sel" : "") + (i === tl.activeIdx ? " active" : "");
+      el.style.left = (Math.min(c.start, tl.duration) / tl.duration * 100) + "%";
+      el.style.width = Math.max(0.5, (Math.max(0, end - c.start)) / tl.duration * 100) + "%";
+      el.style.backgroundColor = COLORS[(c.command || {}).effect] || "#555";
+      var m = Math.floor(c.start / 60), ss = Math.floor(c.start % 60);
+      el.textContent = (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss + " " + c.label;
+      el.title = fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "");
+      el.addEventListener("click", function (e) { e.stopPropagation(); selectCue(i); });
+      box.appendChild(el);
+    });
+    var sel = $("tlSel"); sel.textContent = "";
+    tl.cues.forEach(function (c, i) {
+      var o = document.createElement("option"); o.value = String(i); o.textContent = fmt(c.start) + " " + c.label;
+      sel.appendChild(o);
+    });
+    if (tl.sel >= 0 && tl.sel < tl.cues.length) sel.value = String(tl.sel);
+  }
+
+  function selectCue(i) {
+    tl.sel = i;
+    var c = tl.cues[i];
+    if (c) { $("tlStart").value = c.start; $("tlLabel").value = c.label; }
+    renderCues();
+  }
+
+  function renderHead() {
+    $("tlHead").style.left = (Math.min(tl.pos, tl.duration) / tl.duration * 100) + "%";
+    $("tlTime").textContent = fmt(tl.pos) + " / " + fmt(tl.duration);
+  }
+
+  function drawWave() {
+    var cv = $("waveCanvas");
+    var w = cv.clientWidth || 600, h = cv.clientHeight || 56;
+    if (cv.width !== w * 2) { cv.width = w * 2; cv.height = h * 2; }
+    var g = cv.getContext("2d");
+    g.setTransform(2, 0, 0, 2, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (!audio.peaks) return;
+    var n = audio.peaks.length;
+    // sections background
+    if (audio.sections) {
+      var secColor = { intro: "rgba(99,102,241,.18)", buildup: "rgba(245,158,11,.18)", chorus: "rgba(236,72,153,.20)", outro: "rgba(16,185,129,.16)" };
+      audio.sections.forEach(function (s) {
+        g.fillStyle = secColor[s.kind] || "transparent";
+        g.fillRect(s.start / tl.duration * w, 0, (s.end - s.start) / tl.duration * w, h);
+      });
+    }
+    g.fillStyle = "#9fc0ff";
+    var span = audio.buffer ? audio.buffer.duration : tl.duration;
+    for (var x = 0; x < w; x++) {
+      var t = x / w * tl.duration;
+      if (t > span) break;
+      var i = Math.floor(t / span * n);
+      var p = audio.peaks[Math.min(n - 1, i)] || 0;
+      var bh = Math.max(1, p * (h - 4));
+      g.fillRect(x, (h - bh) / 2, 1, bh);
+    }
+  }
+
+  function computePeaks(buf) {
+    var ch = buf.getChannelData(0), n = 1200, block = Math.floor(ch.length / n) || 1, out = [];
+    var max = 0;
+    for (var i = 0; i < n; i++) {
+      var s = i * block, e = Math.min(ch.length, s + block), peak = 0;
+      for (var j = s; j < e; j += 4) { var v = Math.abs(ch[j]); if (v > peak) peak = v; }
+      out.push(peak); if (peak > max) max = peak;
+    }
+    if (max > 0) out = out.map(function (v) { return v / max; });
+    return out;
+  }
+
+  // ---------------- audio loading ----------------
+  function ctx() {
+    if (!audio.ctx) audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    return audio.ctx;
+  }
+
+  function setBuffer(buf, name) {
+    stopAudio();
+    audio.buffer = buf; audio.name = name;
+    audio.peaks = computePeaks(buf);
+    audio.sections = null;
+    tl.duration = Math.max(1, Math.round(buf.duration * 10) / 10);
+    $("tlDuration").value = tl.duration;
+    $("musicInfo").textContent = name + " · " + fmt(buf.duration) + " · " + buf.sampleRate + "Hz";
+    $("analysisInfo").textContent = "";
+    tl.pos = 0; tl.activeIdx = -1;
+    renderRuler(); renderCues(); renderHead(); drawWave();
+  }
+
+  $("audioFile").addEventListener("change", function () {
+    var f = $("audioFile").files && $("audioFile").files[0];
+    if (!f) return;
+    if (f.size > 80 * 1024 * 1024) { tlMsg("파일이 너무 큽니다 (최대 80MB)."); return; }
+    $("musicInfo").textContent = "디코딩 중…";
+    f.arrayBuffer().then(function (ab) { return ctx().decodeAudioData(ab); }).then(function (buf) {
+      setBuffer(buf, f.name);
+    }).catch(function () { $("musicInfo").textContent = "음원을 읽을 수 없습니다."; });
+  });
+
+  // Sample 24s multi-section rhythmic test track synthesized in memory.
+  $("btnSample").addEventListener("click", function () {
+    var sr = 22050, dur = 24;
+    var off = new OfflineAudioContext(1, sr * dur, sr);
+    var bpm = 120, beat = 60 / bpm;
+    function env(node, t, a, d, peak) {
+      node.gain.setValueAtTime(0.0001, t);
+      node.gain.exponentialRampToValueAtTime(peak, t + a);
+      node.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
+    }
+    function kick(t, amp) {
+      var o = off.createOscillator(), g = off.createGain();
+      o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18);
+      env(g, t, 0.005, 0.25, amp); o.connect(g); g.connect(off.destination); o.start(t); o.stop(t + 0.3);
+    }
+    function hat(t, amp) {
+      var len = Math.floor(sr * 0.05), b = off.createBuffer(1, len, sr), d = b.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      var src = off.createBufferSource(), g = off.createGain(); src.buffer = b; g.gain.value = amp;
+      src.connect(g); g.connect(off.destination); src.start(t);
+    }
+    function tone(t, f, d, amp, type) {
+      var o = off.createOscillator(), g = off.createGain(); o.type = type || "sawtooth"; o.frequency.value = f;
+      env(g, t, 0.02, d, amp); o.connect(g); g.connect(off.destination); o.start(t); o.stop(t + d + 0.05);
+    }
+    var chords = [220, 261.63, 329.63];
+    for (var t = 0; t < dur; t += beat) {
+      if (t < 6) { // 잔잔한 인트로
+        if (Math.abs(t % (beat * 4)) < 1e-6) { tone(t, 220, beat * 3.5, 0.12, "sine"); tone(t, 329.63, beat * 3.5, 0.08, "sine"); }
+      } else if (t < 12) { // 빌드업
+        kick(t, 0.5); hat(t + beat / 2, 0.15 + (t - 6) * 0.03);
+        tone(t, 440 * (1 + (t - 6) / 12), beat * 0.4, 0.08 + (t - 6) * 0.015, "triangle");
+      } else if (t < 19) { // 하이라이트/후렴
+        kick(t, 0.95); hat(t + beat / 2, 0.3); hat(t + beat / 4, 0.15);
+        chords.forEach(function (f) { tone(t, f, beat * 0.8, 0.12, "sawtooth"); });
+        tone(t + beat / 2, 659.25, beat * 0.3, 0.1, "square");
+      } else { // 브레이크/엔딩
+        if (Math.abs((t - 19) % (beat * 4)) < 1e-6) tone(t, 196, beat * 3, 0.1 * Math.max(0.2, 1 - (t - 19) / 5), "sine");
+      }
+    }
+    $("musicInfo").textContent = "샘플 음원 생성 중…";
+    off.startRendering().then(function (buf) { setBuffer(buf, "샘플 테스트 음원 (24초)"); }).catch(function () { $("musicInfo").textContent = "샘플 생성 실패"; });
+  });
+
+  // ---------------- analysis & auto cues ----------------
+  function analyze(buf) {
+    var ch = buf.getChannelData(0), sr = buf.sampleRate, win = 0.25;
+    var n = Math.max(1, Math.floor(buf.duration / win)), rms = [];
+    for (var i = 0; i < n; i++) {
+      var s = Math.floor(i * win * sr), e = Math.min(ch.length, Math.floor((i + 1) * win * sr)), sum = 0;
+      for (var j = s; j < e; j++) sum += ch[j] * ch[j];
+      rms.push(Math.sqrt(sum / Math.max(1, e - s)));
+    }
+    // smooth
+    var sm = rms.map(function (_, i) { var a = rms[Math.max(0, i - 1)], b = rms[i], c = rms[Math.min(n - 1, i + 1)]; return (a + b + c) / 3; });
+    var sorted = sm.slice().sort(function (a, b) { return a - b; });
+    var q = function (p) { return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]; };
+    var peak = sorted[sorted.length - 1] || 1;
+    // absolute thresholds relative to the track peak (robust for tracks with long quiet parts)
+    var lo = peak * 0.3, hi = peak * 0.68;
+    // onset envelope & tempo via autocorrelation
+    var onset = sm.map(function (v, i) { return i ? Math.max(0, v - sm[i - 1]) : 0; });
+    var bestLag = 0, best = -1;
+    for (var lag = Math.round(60 / 180 / win); lag <= Math.round(60 / 60 / win); lag++) {
+      var acc = 0;
+      for (var k = lag; k < onset.length; k++) acc += onset[k] * onset[k - lag];
+      if (acc > best) { best = acc; bestLag = lag; }
+    }
+    var bpm = bestLag ? Math.round(60 / (bestLag * win)) : 120;
+    // sections: classify windows then merge
+    // 1-second moving average so beat-level RMS swings do not fragment sections
+    var avg = sm.map(function (_, i) { var s = 0, c = 0; for (var k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) { s += sm[k]; c++; } return s / c; });
+    var kinds = avg.map(function (v, i) {
+      if (v >= hi) return "chorus";
+      if (v <= lo) return "quiet";
+      return "buildup";
+    });
+    var secs = [];
+    kinds.forEach(function (kd, i) {
+      var last = secs[secs.length - 1];
+      if (last && last.kind === kd) last.end = (i + 1) * win;
+      else secs.push({ kind: kd, start: i * win, end: (i + 1) * win });
+    });
+    // merge very short sections (<2s) into previous
+    var merged = [];
+    secs.forEach(function (s) {
+      var last = merged[merged.length - 1];
+      if (last && (s.end - s.start) < 2) last.end = s.end;
+      else if (last && last.kind === s.kind) last.end = s.end;
+      else merged.push(s);
+    });
+    merged.forEach(function (s, i) {
+      if (s.kind === "quiet") s.kind = (i === 0) ? "intro" : (i === merged.length - 1 ? "outro" : "quiet");
+    });
+    if (merged.length) merged[merged.length - 1].end = buf.duration;
+    return { rms: sm, bpm: bpm, sections: merged, peak: peak };
+  }
+
+  var SEC_KO = { intro: "인트로", quiet: "잔잔한 구간", buildup: "빌드업", chorus: "하이라이트/후렴", outro: "엔딩" };
+
+  function autoCues(res) {
+    var cues = [];
+    var beatBpm = Math.max(40, Math.min(180, res.bpm || 120));
+    res.sections.forEach(function (s, i) {
+      var start = Math.round(s.start * 10) / 10;
+      if (s.kind === "intro" || s.kind === "quiet") {
+        cues.push({ id: uid(), start: start, label: SEC_KO[s.kind] + " 별빛", command: { effect: "twinkle", color: "#1B2A6B", color2: "#FFFFFF", speed: 0.8 } });
+      } else if (s.kind === "buildup") {
+        cues.push({ id: uid(), start: start, label: "빌드업 웨이브", command: { effect: "wave", color: "#0A84FF", color2: "#101030", speed: 1.2, direction: i % 2 ? "lr" : "fb" } });
+      } else if (s.kind === "chorus") {
+        var cross = {};
+        CL.layout(settings()).cells.forEach(function (c) {
+          var even = (c.row + c.col) % 2 === 0;
+          cross[c.id] = even ? { effect: "pulse", color: "#FF2D55", color2: "#FFD60A", bpm: beatBpm, hz: 2, speed: 1 } : { effect: "pulse", color: "#0A84FF", color2: "#FFFFFF", bpm: Math.max(10, beatBpm / 2), hz: 2, speed: 1 };
+        });
+        cues.push({ id: uid(), start: start, label: "후렴 구역 교차 펄스", command: { effect: "per_zone", zonePrograms: cross } });
+        var mid = Math.round(((s.start + s.end) / 2) * 10) / 10;
+        if (s.end - s.start >= 4) cues.push({ id: uid(), start: mid, label: "후렴 무대 파동", command: { effect: "ripple", color: "#FFD60A", color2: "#2A0A3A", speed: 1.5 } });
+      } else if (s.kind === "outro") {
+        cues.push({ id: uid(), start: start, label: "엔딩 소프트", command: { effect: "solid", color: "#3B2F6B" } });
+        var bo = Math.max(start, Math.round((s.end - 1.5) * 10) / 10);
+        if (bo > start) cues.push({ id: uid(), start: bo, label: "암전", command: { effect: "blackout" } });
+      }
+    });
+    if (!cues.length || cues[0].start > 0) cues.unshift({ id: uid(), start: 0, label: "오프닝", command: { effect: "solid", color: "#FFFFFF" } });
+    return cues;
+  }
+
+  $("btnAutoCue").addEventListener("click", function () {
+    if (!audio.buffer) { tlMsg("먼저 음원을 첨부하거나 샘플 음원을 생성하세요."); return; }
+    var res = analyze(audio.buffer);
+    audio.sections = res.sections; audio.bpm = res.bpm;
+    tl.cues = autoCues(res);
+    tl.sel = -1; tl.activeIdx = -1;
+    $("analysisInfo").textContent = "분석 결과: 추정 BPM " + res.bpm + " · 구간 " + res.sections.map(function (s) { return SEC_KO[s.kind] + " " + fmt(s.start) + "~" + fmt(s.end); }).join(" / ");
+    renderCues(); drawWave();
+    tlMsg("자동 연출 " + tl.cues.length + "개를 생성했습니다.");
+  });
+
+  // ---------------- audio transport ----------------
+  function startAudio(offset) {
+    if (!audio.buffer) return;
+    stopAudio();
+    var c = ctx();
+    if (c.state === "suspended") c.resume();
+    var src = c.createBufferSource();
+    src.buffer = audio.buffer;
+    src.playbackRate.value = tl.speed;
+    if (!audio.analyser) { audio.analyser = c.createAnalyser(); audio.analyser.fftSize = 1024; audio.analyser.smoothingTimeConstant = 0.6; }
+    src.connect(audio.analyser);
+    audio.analyser.connect(c.destination);
+    if (offset < audio.buffer.duration) src.start(0, offset);
+    audio.source = src; audio.startedAt = c.currentTime; audio.offset = offset;
+  }
+  function stopAudio() {
+    if (audio.source) { try { audio.source.stop(); } catch (e) {} try { audio.source.disconnect(); } catch (e) {} audio.source = null; }
+  }
+  function audioPos() {
+    if (!audio.source || !audio.ctx) return null;
+    return audio.offset + (audio.ctx.currentTime - audio.startedAt) * tl.speed;
+  }
+
+  // ---------------- timeline transport ----------------
+  function applyActive(force) {
+    var idx = cueAt(tl.pos);
+    if (idx === tl.activeIdx && !force) return;
+    tl.activeIdx = idx;
+    var cue = idx >= 0 ? tl.cues[idx] : null;
+    if (tl.mode === "sim") {
+      if (cue) {
+        var st = stateFromCue(cue, tl.pos);
+        CLAdmin.setSimOverride(st, st.startedAtMs);
+      } else CLAdmin.setSimOverride({ effect: "blackout", color: "#000000", startedAtMs: 0 }, 0);
+    } else if (cue && tl.playing) {
+      CLAdmin.send(cue.command);
+    }
+    renderCues();
+  }
+
+  function play() {
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    if (tl.pos >= tl.duration) tl.pos = 0;
+    tl.playing = true;
+    tl.lastTick = performance.now();
+    tl.activeIdx = -2;
+    startAudio(tl.pos);
+    applyActive(true);
+  }
+  function pause() {
+    if (!tl.playing) return;
+    tl.playing = false;
+    stopAudio();
+  }
+  function stop() {
+    tl.playing = false;
+    stopAudio();
+    tl.pos = 0; tl.activeIdx = -1;
+    if (tl.mode === "sim") CLAdmin.setSimOverride(null);
+    renderHead(); renderCues();
+  }
+
+  $("tlPlay").addEventListener("click", play);
+  $("tlPause").addEventListener("click", pause);
+  $("tlStop").addEventListener("click", stop);
+  $("tlSpeed").addEventListener("change", function () {
+    tl.speed = parseFloat($("tlSpeed").value) || 1;
+    if (tl.playing) startAudio(tl.pos);
+  });
+  $("tlLoop").addEventListener("change", function () { tl.loop = $("tlLoop").checked; });
+  $("tlDuration").addEventListener("change", function () {
+    var d = parseFloat($("tlDuration").value);
+    if (!(d >= 5 && d <= 3600)) { $("tlDuration").value = tl.duration; return; }
+    tl.duration = d; tl.pos = Math.min(tl.pos, d);
+    renderRuler(); renderCues(); renderHead(); drawWave();
+  });
+  document.querySelectorAll("#tlMode button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      tl.mode = b.dataset.mode;
+      document.querySelectorAll("#tlMode button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      if (tl.mode === "live") CLAdmin.setSimOverride(null);
+      else if (tl.playing || tl.pos > 0) { tl.activeIdx = -2; applyActive(true); }
+    });
+  });
+
+  // scrubbing
+  $("tlTrack").addEventListener("click", function (e) {
+    var r = $("tlTrack").getBoundingClientRect();
+    var t = Math.max(0, Math.min(tl.duration, (e.clientX - r.left) / r.width * tl.duration));
+    tl.pos = t;
+    if (tl.playing) startAudio(t);
+    tl.activeIdx = -2; applyActive(true);
+    renderHead();
+  });
+
+  // ---------------- cue editing ----------------
+  $("tlAdd").addEventListener("click", function () {
+    var cmd = CLAdmin.currentCommand();
+    var label = CL.EFFECT_KO[cmd.effect] || cmd.effect;
+    tl.cues.push({ id: uid(), start: Math.round(tl.pos * 10) / 10, label: label, command: JSON.parse(JSON.stringify(cmd)) });
+    sortCues();
+    renderCues();
+    tlMsg("현재 연출을 " + fmt(tl.pos) + "에 추가했습니다.");
+  });
+  $("tlSel").addEventListener("change", function () { selectCue(parseInt($("tlSel").value, 10)); });
+  $("tlApply").addEventListener("click", function () {
+    var c = tl.cues[tl.sel]; if (!c) { tlMsg("수정할 큐를 선택하세요."); return; }
+    var st = parseFloat($("tlStart").value);
+    if (!(st >= 0 && st <= tl.duration)) { tlMsg("시작 시간은 0~길이 범위여야 합니다."); return; }
+    var label = $("tlLabel").value.trim();
+    if (!label || label.length > 30) { tlMsg("큐 이름은 1~30자여야 합니다."); return; }
+    c.start = Math.round(st * 10) / 10; c.label = label;
+    renderCues();
+  });
+  $("tlDup").addEventListener("click", function () {
+    var c = tl.cues[tl.sel]; if (!c) { tlMsg("복제할 큐를 선택하세요."); return; }
+    tl.cues.push({ id: uid(), start: Math.min(tl.duration, c.start + 1), label: c.label + " 복사", command: JSON.parse(JSON.stringify(c.command)) });
+    renderCues();
+  });
+  $("tlDel").addEventListener("click", function () {
+    if (tl.sel < 0 || !tl.cues[tl.sel]) { tlMsg("삭제할 큐를 선택하세요."); return; }
+    tl.cues.splice(tl.sel, 1); tl.sel = -1; tl.activeIdx = -2;
+    renderCues();
+  });
+
+  // export / import via download Blob (download does not need CSP fetch)
+  $("tlExport").addEventListener("click", function () {
+    var data = JSON.stringify({ format: "crowd-lightstick-timeline", version: 1, duration: tl.duration, cues: tl.cues }, null, 2);
+    var blob = new Blob([data], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "lightshow-timeline-" + (CLAdmin.getRoom() || "show") + ".json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
+  $("tlImport").addEventListener("change", function () {
+    var f = $("tlImport").files && $("tlImport").files[0];
+    if (!f) return;
+    if (f.size > 512 * 1024) { tlMsg("파일이 너무 큽니다."); return; }
+    f.text().then(function (txt) {
+      var j = JSON.parse(txt);
+      if (!j || !Array.isArray(j.cues) || j.cues.length > 500) throw new Error("format");
+      var cues = j.cues.map(function (c) {
+        var start = Number(c.start);
+        if (!isFinite(start) || start < 0 || !c.command || typeof c.command.effect !== "string") throw new Error("cue");
+        return { id: uid(), start: start, label: String(c.label || CL.EFFECT_KO[c.command.effect] || "큐").slice(0, 30), command: c.command };
+      });
+      var d = Number(j.duration);
+      if (isFinite(d) && d >= 5 && d <= 3600) { tl.duration = d; $("tlDuration").value = d; }
+      tl.cues = cues; tl.sel = -1; tl.activeIdx = -2;
+      renderRuler(); renderCues();
+      tlMsg("프로그램 " + cues.length + "개 큐를 불러왔습니다.");
+    }).catch(function () { tlMsg("타임라인 파일 형식이 올바르지 않습니다."); });
+    $("tlImport").value = "";
+  });
+  $("tlDemo").addEventListener("click", function () {
+    tl.duration = 30; $("tlDuration").value = 30;
+    tl.cues = demoTimeline(); tl.sel = -1;
+    renderRuler(); renderCues(); drawWave();
+  });
+
+  // ---------------- live beat reaction (AnalyserNode, throttled <= 3Hz) ----------------
+  var freq = null;
+  function beatCheck(now) {
+    if (!$("liveBeat").checked || !tl.playing || !audio.analyser) { liveBeatOn = false; return; }
+    if (!freq || freq.length !== audio.analyser.frequencyBinCount) freq = new Uint8Array(audio.analyser.frequencyBinCount);
+    audio.analyser.getByteFrequencyData(freq);
+    var bins = Math.max(1, Math.floor(freq.length * 150 / (audio.ctx.sampleRate / 2)));
+    var sum = 0;
+    for (var i = 0; i < bins; i++) sum += freq[i];
+    var bass = sum / bins / 255;
+    bassAvg = bassAvg * 0.9 + bass * 0.1;
+    var hit = bass > bassAvg * 1.35 && bass > 0.25;
+    if (hit && beatArmed && now - liveBeatLast >= 334) { // max ~3 Hz
+      beatArmed = false; liveBeatLast = now;
+      var flash = { effect: "solid", color: "#FFFFFF", startedAtMs: 0 };
+      if (tl.mode === "sim") CLAdmin.setSimOverride(flash, 0);
+      else CLAdmin.send({ effect: "solid", color: "#FFFFFF" });
+      liveBeatOn = true;
+    } else if (liveBeatOn && now - liveBeatLast >= 120) {
+      liveBeatOn = false;
+      tl.activeIdx = -2; applyActive(true);
+    }
+    if (bass < bassAvg * 1.1) beatArmed = true;
+  }
+
+  // ---------------- main loop ----------------
+  function tick(now) {
+    if (tl.playing) {
+      var dt = (now - tl.lastTick) / 1000;
+      tl.lastTick = now;
+      var ap = audioPos();
+      if (ap !== null && audio.buffer && ap <= audio.buffer.duration + 0.05) tl.pos = ap;
+      else tl.pos += dt * tl.speed;
+      if (tl.pos >= tl.duration) {
+        if (tl.loop) { tl.pos = 0; startAudio(0); tl.activeIdx = -2; }
+        else { tl.pos = tl.duration; tl.playing = false; stopAudio(); }
+      }
+      applyActive(false);
+      beatCheck(now);
+      renderHead();
+    }
+    // detect room change -> load demo timeline
+    if (window.CLAdmin) {
+      var r = CLAdmin.getRoom();
+      var visible = !$("panel").classList.contains("hidden");
+      if (visible && r && r !== lastRoom && CLAdmin.getSettings()) {
+        lastRoom = r;
+        tl.duration = 30; $("tlDuration").value = 30;
+        tl.cues = demoTimeline(); tl.pos = 0; tl.playing = false; tl.activeIdx = -1; tl.sel = -1;
+        CLAdmin.setSimOverride(null);
+        renderRuler(); renderCues(); renderHead(); drawWave();
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+  window.addEventListener("resize", drawWave);
+
+  window.CLTimeline = {
+    onLiveState: function () {},
+    debug: function () { return { pos: tl.pos, playing: tl.playing, cues: tl.cues.length, mode: tl.mode, duration: tl.duration, peaks: audio.peaks ? audio.peaks.length : 0, sections: audio.sections }; }
+  };
+})();

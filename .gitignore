@@ -1,0 +1,7 @@
+bin/
+*.log
+*.png
+browser-check*.cjs
+shot-*.cjs
+edit_*.py
+floorplan-*.json

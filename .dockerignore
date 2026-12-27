@@ -1,0 +1,6 @@
+bin/
+*.png
+*.log
+*.cjs
+*.py
+.git

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>crowd-lightstick QR 카드</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/common.js" defer></script>
+<script src="/static/print.js" defer></script>
+</head>
+<body class="print-page">
+<header class="print-head">
+  <h1 id="printTitle">QR 카드 인쇄/저장용 보기</h1>
+  <p class="muted">방 코드 <b id="printCode"></b> · 인쇄하거나 이미지를 저장해 구역별로 배치하세요.</p>
+  <button id="btnPrint" class="primary">인쇄 / PDF 저장</button>
+</header>
+<main id="cards" class="qr-cards"></main>
+<p id="printMsg" class="msg"></p>
+</body>
+</html>

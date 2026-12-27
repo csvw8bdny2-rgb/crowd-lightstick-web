@@ -1,0 +1,9 @@
+# Caddy reverse proxy for crowd-lightstick (automatic HTTPS).
+# Caddy proxies WebSocket upgrades automatically.
+lights.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8090 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

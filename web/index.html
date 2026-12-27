@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>crowd-lightstick 관리자 콘솔</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script src="/static/common.js" defer></script>
+<script src="/static/app.js" defer></script>
+<script src="/static/timeline.js" defer></script>
+<script src="/static/editor.js" defer></script>
+</head>
+<body class="console">
+<header class="topbar">
+  <h1>crowd-lightstick <span>관리자 콘솔</span></h1>
+  <div class="topbar-right">
+    <span id="eventTitleTop" class="event-title"></span>
+    <div id="connBadge" class="badge">대기</div>
+  </div>
+</header>
+
+<main>
+<!-- LOBBY -->
+<section id="lobby" class="card lobby">
+  <h2>방 만들기 · 관리자 설정</h2>
+  <form id="createForm" autocomplete="off" class="settings-form">
+    <label class="field">행사명 <input id="newTitle" maxlength="40" value="라이트쇼 테스트 행사"></label>
+    <fieldset>
+      <legend>입장·연출 방식</legend>
+      <label class="radio"><input type="radio" name="newMode" value="unified"> <b>통합 모드</b> — 전체 동일 (구역 선택 없음)</label>
+      <label class="radio"><input type="radio" name="newMode" value="floorplan" checked> <b>배치도 모드</b> — 구역/좌석별</label>
+    </fieldset>
+    <fieldset>
+      <legend>배치도 유형</legend>
+      <label class="radio"><input type="radio" name="newPreset" value="zones4" checked> 4구역 기본 (A·B·C·D, 무대 둘레 2×2)</label>
+      <label class="radio"><input type="radio" name="newPreset" value="zones6"> 6구역 콘서트 (A1~A3, B1~B3, 2행×3열)</label>
+      <label class="radio"><input type="radio" name="newPreset" value="grid"> 4×4 그리드 (16셀)</label>
+      <label class="radio"><input type="radio" name="newPreset" value="thrust"> 돌출무대형 (T형 무대 + 좌/우/뒤 구역)</label>
+      <label class="radio"><input type="radio" name="newPreset" value="blank"> 빈 캔버스에서 직접 설계 (생성 후 구획 편집 모드)</label>
+    </fieldset>
+    <fieldset>
+      <legend>QR 코드 배포 방식</legend>
+      <label class="radio"><input type="radio" name="newQR" value="single" checked> <b>단일 공통 QR</b> — 입장 후 배치도에서 내 자리 선택</label>
+      <label class="radio"><input type="radio" name="newQR" value="per_zone"> <b>구역별 전용 QR</b> — 스캔하면 해당 구역 자동 지정</label>
+    </fieldset>
+    <button type="submit" class="primary big">새 방 만들기</button>
+  </form>
+  <hr>
+  <h2>관리자로 다시 입장</h2>
+  <form id="rejoinForm" autocomplete="off" class="settings-form">
+    <label class="field">방 코드 <input id="rejoinCode" maxlength="4" autocapitalize="characters" spellcheck="false" placeholder="예: K7PM"></label>
+    <label class="field">관리자 토큰 <input id="rejoinToken" type="password" spellcheck="false" placeholder="방 생성 시 발급된 토큰"></label>
+    <button type="submit" class="big">입장</button>
+  </form>
+  <p id="lobbyMsg" class="msg" role="status"></p>
+</section>
+
+<!-- DESK -->
+<section id="panel" class="console-shell hidden">
+<div class="desk">
+  <!-- LEFT: room / QR / settings -->
+  <aside class="col col-left">
+    <div class="card room-card">
+      <div class="room-head">
+        <div><div class="muted small">방 코드</div><div id="roomCode" class="room-code">----</div></div>
+        <img id="qr" class="qr" alt="참여 QR 코드" width="112" height="112">
+      </div>
+      <div class="join-url">
+        <input id="joinUrl" readonly aria-label="참여 주소">
+        <button id="btnCopy">복사</button>
+      </div>
+      <div class="btn-row">
+        <button id="btnOpenAudience" class="primary">테스트용 관객 창 열기</button>
+        <button id="btnPrintQR">QR 카드 인쇄/저장용 보기</button>
+      </div>
+      <details>
+        <summary>관리자 토큰 (재입장용, 공유 금지)</summary>
+        <input id="opToken" readonly aria-label="관리자 토큰">
+      </details>
+    </div>
+
+    <div class="card">
+      <h3>QR 코드 배포 방식 <small class="muted">(실시간 전환)</small></h3>
+      <div class="seg" id="qrSeg">
+        <button data-qr="single">단일 공통 QR</button>
+        <button data-qr="per_zone">구역별 전용 QR</button>
+      </div>
+      <p id="qrHint" class="muted small"></p>
+      <div id="zoneQRs" class="zone-qrs hidden"></div>
+    </div>
+
+  </aside>
+
+  <!-- CENTER: live simulator -->
+  <section class="col col-center">
+    <div class="card sim-card">
+      <div class="sim-head">
+        <h3>실시간 공연장 미리보기 시뮬레이터</h3>
+        <label class="check"><input type="checkbox" id="simVirtual" checked> 가상 관객 미리보기</label>
+        <button type="button" id="btnEditToggle" class="edit-toggle">구획 편집</button>
+      </div>
+      <div id="editorBar" class="editor-bar hidden">
+        <div class="ed-row">
+          <span id="edSelInfo" class="pill">구역을 클릭해 선택하세요</span>
+          <label>한글 이름 <input id="edLabel" maxlength="20" autocomplete="off"></label>
+          <label>코드 <input id="edId" maxlength="12" autocomplete="off" class="ed-id"></label>
+          <span id="edCoords" class="muted small"></span>
+        </div>
+        <div class="ed-row">
+          <button type="button" id="edAdd">+ 구역 추가</button>
+          <button type="button" id="edDup">복제</button>
+          <button type="button" id="edDel">삭제</button>
+          <label>템플릿 불러오기
+            <select id="edTemplate"><option value="">선택…</option><option value="zones4">4구역 기본</option><option value="zones6">6구역 콘서트</option><option value="grid">4×4 그리드</option><option value="thrust">돌출무대형</option><option value="blank">빈 캔버스</option></select>
+          </label>
+          <label>스냅
+            <select id="edSnap"><option value="2">2%</option><option value="5">5%</option><option value="0">없음</option></select>
+          </label>
+        </div>
+        <div class="ed-row">
+          <span class="muted small">무대:</span>
+          <button type="button" data-stage-preset="top">상단 무대</button>
+          <button type="button" data-stage-preset="center">중앙 무대</button>
+          <button type="button" data-stage-preset="thrust">돌출 T형 무대</button>
+          <button type="button" id="edExport">구획 JSON 내보내기</button>
+          <button type="button" id="edImport">구획 JSON 불러오기</button>
+          <input type="file" id="edFile" accept="application/json,.json" class="hidden">
+          <span id="edCount" class="muted small"></span>
+        </div>
+        <div class="ed-row">
+          <button type="button" id="edApply" class="primary">구획 적용</button>
+          <button type="button" id="edCancel">취소</button>
+          <span id="edMsg" class="msg"></span>
+        </div>
+      </div>
+      <div class="sim-meta">
+        <span id="simMode" class="pill"></span>
+        <span>현재 연출: <b id="stateLabel">단색</b></span>
+        <span>접속 관객 <b id="audTotal" class="count">0</b> · 미지정 <b id="cntNone">0</b></span>
+      </div>
+      <div id="simMap" class="venue-map sim"></div>
+      <div id="simUnified" class="unified-preview hidden"><span>통합 모드 — 전체 동일</span></div>
+      <p class="muted small">관객 휴대폰과 동일한 렌더러로 서버 시간 기준 동기화되어 표시됩니다. 칸 안의 숫자는 실제 접속 관객 수입니다.</p>
+    </div>
+    <div class="card">
+      <h3>큐 프리셋 <small class="muted">(숫자키 1~9로 실행)</small></h3>
+      <div id="cueList" class="cues"></div>
+      <form id="cueForm" class="row" autocomplete="off">
+        <input id="cueName" maxlength="30" placeholder="현재 연출을 새 큐로 저장">
+        <button type="submit">현재 연출 저장</button>
+      </form>
+    </div>
+    <div class="card">
+      <h3>관리자 설정</h3>
+      <form id="settingsForm" autocomplete="off" class="settings-form compact settings-grid">
+        <label class="field">행사명 <input id="setTitle" maxlength="40"></label>
+        <fieldset>
+          <legend>입장·연출 방식</legend>
+          <label class="radio"><input type="radio" name="setMode" value="unified"> 통합 모드 — 전체 동일</label>
+          <label class="radio"><input type="radio" name="setMode" value="floorplan"> 배치도 모드 — 구역/좌석별</label>
+        </fieldset>
+        <fieldset id="presetField">
+          <legend>배치도 유형</legend>
+          <label class="radio"><input type="radio" name="setPreset" value="zones4"> 4구역형</label>
+          <label class="radio"><input type="radio" name="setPreset" value="zones6"> 6구역형</label>
+          <label class="radio"><input type="radio" name="setPreset" value="grid"> 그리드형 4×4</label>
+          <label class="radio"><input type="radio" name="setPreset" value="thrust"> 돌출무대형</label>
+          <label class="radio"><input type="radio" name="setPreset" value="custom"> 사용자 구획 (편집기)</label>
+        </fieldset>
+        <fieldset>
+          <legend>관객 설정 권한</legend>
+          <label class="check"><input type="checkbox" id="setAllowSwitch"> 입장 후 관객의 구역 변경 허용</label>
+          <label class="check"><input type="checkbox" id="setAutoHide"> 관객 HUD 자동 숨김 (3초)</label>
+          <label class="check"><input type="checkbox" id="setStandby"> 공연 시작 전 행사명·대기 안내 표시</label>
+        </fieldset>
+        <button type="submit">설정 저장</button>
+      </form>
+      <details>
+        <summary>사용자(관객) 설정 안내</summary>
+        <ul class="muted small help">
+          <li>관객은 입장 화면에서 구역을 고르고, HUD에서 전체화면을 켜고 끌 수 있습니다.</li>
+          <li>구역 변경은 위 "구역 변경 허용"이 켜져 있을 때만 가능합니다.</li>
+          <li>화면 밝기는 휴대폰 자체 설정이라 웹에서 바꿀 수 없어, HUD에 밝기 최대 안내를 표시합니다.</li>
+        </ul>
+      </details>
+      <button id="btnLeave" class="ghost">콘솔 나가기</button>
+    </div>
+  </section>
+
+  <!-- RIGHT: effect studio -->
+  <section class="col col-right">
+    <div class="card studio">
+      <div class="studio-head">
+        <h3>이펙트 스튜디오</h3>
+        <button id="btnBlackout" class="blackout">■ 암전 (Space)</button>
+      </div>
+      <div class="fx-grid">
+        <div class="fx">
+          <h4>단색</h4>
+          <div class="row"><input type="color" id="solidColor" value="#ffffff" aria-label="단색 선택"><button data-effect="solid" class="apply">적용</button></div>
+          <div class="presets" id="solidPresets"></div>
+        </div>
+        <div class="fx">
+          <h4>2색 그라데이션</h4>
+          <div class="row"><input type="color" id="gradA" value="#ff2d55" aria-label="그라데이션 색 1"><input type="color" id="gradB" value="#0a84ff" aria-label="그라데이션 색 2">
+            <label>속도 <input type="range" id="gradSpeed" min="0.1" max="5" step="0.1" value="1"></label><button data-effect="gradient" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>숨쉬기 / 펄스</h4>
+          <div class="row"><input type="color" id="pulseColor" value="#bf5af2" aria-label="펄스 색">
+            <label>BPM <input type="number" id="pulseBpm" min="10" max="240" value="60"></label>
+            <button id="btnTap" type="button">박자 탭</button><span id="tapInfo" class="muted small"></span>
+            <button data-effect="pulse" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>스트로브 <small class="muted">(안전 상한 3.0Hz)</small></h4>
+          <div class="row"><input type="color" id="strobeColor" value="#ffffff" aria-label="스트로브 색">
+            <label>Hz <input type="number" id="strobeHz" min="0.1" max="3" step="0.1" value="2"></label><button data-effect="strobe" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>구역별 색상 <small class="muted">(배치도 구역별)</small></h4>
+          <div id="zoneColorInputs" class="zone-colors"></div>
+          <div class="row"><button id="btnZonePalette" type="button">팔레트 자동 배색</button><button data-effect="zones" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>웨이브</h4>
+          <div class="row"><input type="color" id="waveColor" value="#0a84ff" aria-label="웨이브 색"><input type="color" id="waveBg" value="#101030" aria-label="웨이브 배경색">
+            <label>속도 <input type="range" id="waveSpeed" min="0.1" max="5" step="0.1" value="1"></label>
+            <label>방향 <select id="waveDir">
+              <option value="lr">좌 → 우</option><option value="rl">우 → 좌</option>
+              <option value="fb" selected>앞 → 뒤 (무대→객석)</option><option value="bf">뒤 → 앞 (객석→무대)</option>
+            </select></label>
+            <button data-effect="wave" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>무대 파동 / 리플</h4>
+          <div class="row"><input type="color" id="rippleColor" value="#00e5ff" aria-label="리플 색"><input type="color" id="rippleBg" value="#05051a" aria-label="리플 배경색">
+            <label>속도 <input type="range" id="rippleSpeed" min="0.1" max="5" step="0.1" value="1"></label><button data-effect="ripple" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>무지개 파도</h4>
+          <div class="row">
+            <label>흐름 <select id="rainbowSpread"><option value="zones">구역 시차</option><option value="all">전체 동일</option></select></label>
+            <label>방향 <select id="rainbowDir"><option value="lr">좌 → 우</option><option value="rl">우 → 좌</option><option value="fb">앞 → 뒤</option><option value="bf">뒤 → 앞</option></select></label>
+            <label>속도 <input type="range" id="rainbowSpeed" min="0.1" max="5" step="0.1" value="1"></label><button data-effect="rainbow" class="apply">적용</button></div>
+        </div>
+        <div class="fx">
+          <h4>별빛 반짝임 / 트윙클</h4>
+          <div class="row"><label>기본 <input type="color" id="twinkleBase" value="#1b2a6b"></label><label>반짝임 <input type="color" id="twinkleSpark" value="#ffffff"></label>
+            <label>속도 <input type="range" id="twinkleSpeed" min="0.1" max="5" step="0.1" value="1"></label><button data-effect="twinkle" class="apply">적용</button></div>
+        </div>
+      </div>
+        <div class="fx pz">
+          <h4>구역별 독립 연출 <small class="muted">(시뮬레이터 구역을 클릭해 선택)</small></h4>
+          <div class="row">
+            <label>구역 <select id="pzZone"></select></label>
+            <label>효과 <select id="pzEffect"><option value="solid">단색</option><option value="pulse">펄스</option><option value="strobe">스트로브 (≤3Hz)</option><option value="twinkle">별빛</option><option value="blackout">암전</option></select></label>
+            <input type="color" id="pzColor" value="#ff2d55" aria-label="구역 기본색">
+            <input type="color" id="pzColor2" value="#ffffff" aria-label="구역 보조색">
+          </div>
+          <div class="row">
+            <label>BPM <input type="number" id="pzBpm" min="10" max="240" value="60"></label>
+            <label>Hz <input type="number" id="pzHz" min="0.1" max="3" step="0.1" value="2"></label>
+            <label>속도 <input type="number" id="pzSpeed" min="0.1" max="5" step="0.1" value="1"></label>
+          </div>
+          <div class="row">
+            <button id="pzApply" type="button" class="apply">선택 구역 적용</button>
+            <button id="pzStart" type="button" class="primary">구역별 독립 연출 시작</button>
+            <button id="pzCopyAll" type="button">전체 복사</button>
+            <button id="pzCross" type="button">교차 패턴</button>
+          </div>
+        </div>
+      <p id="panelMsg" class="msg" role="status"></p>
+    </div>
+  </section>
+</div>
+
+<!-- BOTTOM: music sync + show timeline dock -->
+<section class="dock">
+  <div class="card music-card">
+    <h3>음악 연동 <small class="muted">(파일은 브라우저에서만 분석, 서버 업로드 없음)</small></h3>
+    <div class="row">
+      <label class="file-label">음원 파일 첨부 <input type="file" id="audioFile" accept="audio/*"></label>
+      <button id="btnSample" type="button">샘플 테스트 음원 생성</button>
+      <button id="btnAutoCue" type="button" class="primary">자동 연출 생성</button>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="liveBeat"> 실시간 비트 반응 (최대 3Hz)</label>
+      <span id="musicInfo" class="muted small">음원 없음</span>
+    </div>
+    <p id="analysisInfo" class="muted small"></p>
+  </div>
+  <div class="card timeline-card">
+    <div class="transport">
+      <button id="tlPlay" type="button" class="primary">▶ 재생</button>
+      <button id="tlPause" type="button">⏸ 일시정지</button>
+      <button id="tlStop" type="button">⏹ 정지</button>
+      <span id="tlTime" class="timecode">00:00.0 / 00:30.0</span>
+      <label>길이(초) <input type="number" id="tlDuration" min="5" max="3600" step="1" value="30"></label>
+      <label>속도 <select id="tlSpeed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option></select></label>
+      <label class="check"><input type="checkbox" id="tlLoop"> 반복</label>
+      <div class="seg" id="tlMode">
+        <button type="button" data-mode="sim" class="on">시뮬레이션 전용 (미리보기)</button>
+        <button type="button" data-mode="live">라이브 송출 (관객 폰 연동)</button>
+      </div>
+    </div>
+    <div id="tlTrack" class="tl-track">
+      <canvas id="waveCanvas" class="wave-canvas" height="56"></canvas>
+      <div id="tlRuler" class="tl-ruler"></div>
+      <div id="tlCues" class="tl-cues"></div>
+      <div id="tlHead" class="tl-head"></div>
+    </div>
+    <div class="tl-edit row">
+      <button id="tlAdd" type="button">현재 시점에 큐 추가</button>
+      <label>선택 큐 <select id="tlSel"></select></label>
+      <label>시작(초) <input type="number" id="tlStart" min="0" step="0.1"></label>
+      <label>이름 <input type="text" id="tlLabel" maxlength="30"></label>
+      <button id="tlApply" type="button">수정</button>
+      <button id="tlDup" type="button">복제</button>
+      <button id="tlDel" type="button">삭제</button>
+      <button id="tlExport" type="button">프로그램 저장</button>
+      <label class="file-label">프로그램 불러오기 <input type="file" id="tlImport" accept="application/json,.json"></label>
+      <button id="tlDemo" type="button">기본 데모 타임라인</button>
+      <span id="tlMsg" class="msg" role="status"></span>
+    </div>
+  </div>
+</section>
+</section>
+</main>
+</body>
+</html>
