@@ -232,7 +232,13 @@
 <section class="dock collapsed" id="dock">
   <div class="dock-bar">
     <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬 타임라인 <span class="chev">▾</span></button>
-    <button type="button" id="tlPlay" class="mini-play" title="재생">▶</button>
+    <div class="transport-cluster compact" role="group" aria-label="타임라인 재생 제어">
+      <button type="button" class="tr-nav" data-tr="start" title="처음으로 (00:00)">⏮</button>
+      <button type="button" class="tr-nav" data-tr="back" title="5초 뒤로">-5초</button>
+      <button type="button" id="tlPlay" class="tr-toggle" data-tr="toggle" title="재생 / 일시정지 (P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
+      <button type="button" class="tr-stop" data-tr="stop" title="정지 (처음으로)">⏹ 정지</button>
+      <button type="button" class="tr-nav" data-tr="fwd" title="5초 앞으로">+5초</button>
+    </div>
     <span id="tlTime" class="timecode">00:00.0 / 00:30.0</span>
     <div class="seg" id="tlMode">
       <button type="button" data-mode="sim" class="on">시뮬레이션</button>
@@ -254,24 +260,47 @@
     </div>
     <div class="timeline-card">
       <div class="transport">
-        <button id="tlPause" type="button">⏸ 일시정지</button>
-        <button id="tlStop" type="button">⏹ 정지</button>
+        <div class="transport-cluster" role="group" aria-label="타임라인 재생 제어">
+          <button type="button" class="tr-nav" data-tr="start" title="처음으로 (00:00)">⏮ 처음</button>
+          <button type="button" class="tr-nav" data-tr="back" title="5초 뒤로">-5초</button>
+          <button type="button" id="tlPause" class="tr-toggle big" data-tr="toggle" title="재생 / 일시정지 (P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
+          <button type="button" id="tlStop" class="tr-stop" data-tr="stop" title="정지 (처음으로)">⏹ 정지</button>
+          <button type="button" class="tr-nav" data-tr="fwd" title="5초 앞으로">+5초</button>
+        </div>
+        <span id="tlTimeBig" class="timecode big">00:00.0 / 00:30.0</span>
+        <span class="tr-sep"></span>
         <label>길이(초) <input type="number" id="tlDuration" min="5" max="3600" step="1" value="30"></label>
         <label>속도 <select id="tlSpeed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option></select></label>
         <label class="check"><input type="checkbox" id="tlLoop"> 반복</label>
       </div>
-      <div id="tlTrack" class="tl-track">
+      <div class="fx-insert" role="group" aria-label="빠른 이펙트 추가">
+        <span class="fx-insert-label">빠른 이펙트 추가</span>
+        <button type="button" id="tlAddCurrent" class="primary" title="오른쪽 이펙트 설정의 현재 상태를 재생 헤드 위치에 씬으로 추가">+ 현재 설정 추가</button>
+        <span class="fx-chips">
+          <button type="button" class="fx-chip" data-add-fx="solid" title="재생 헤드 위치에 단색 씬 추가">+ 단색</button>
+          <button type="button" class="fx-chip" data-add-fx="wave" title="재생 헤드 위치에 웨이브 씬 추가">+ 웨이브</button>
+          <button type="button" class="fx-chip" data-add-fx="ripple" title="재생 헤드 위치에 파동 씬 추가">+ 파동</button>
+          <button type="button" class="fx-chip" data-add-fx="twinkle" title="재생 헤드 위치에 별빛 씬 추가">+ 별빛</button>
+          <button type="button" class="fx-chip" data-add-fx="rainbow" title="재생 헤드 위치에 무지개 씬 추가">+ 무지개</button>
+          <button type="button" class="fx-chip" data-add-fx="per_zone" title="재생 헤드 위치에 구역별 독립 연출 씬 추가">+ 구역별</button>
+          <button type="button" class="fx-chip" data-add-fx="blackout" title="재생 헤드 위치에 암전 씬 추가">+ 암전</button>
+        </span>
+        <button type="button" id="tlUpdateSel" disabled title="선택한 씬을 오른쪽 이펙트 설정의 현재 상태로 덮어쓰기">선택 씬 업데이트</button>
+        <span class="muted small fx-insert-hint">타임라인 트랙을 더블클릭해도 그 위치에 현재 설정 씬이 추가됩니다</span>
+      </div>
+      <div id="tlTrack" class="tl-track" title="클릭: 이동 · 더블클릭: 현재 설정 씬 추가">
+        <div id="tlDragTip" class="tl-drag-tip hidden"></div>
         <canvas id="waveCanvas" class="wave-canvas" height="56"></canvas>
         <div id="tlRuler" class="tl-ruler"></div>
         <div id="tlCues" class="tl-cues"></div>
         <div id="tlHead" class="tl-head"></div>
       </div>
       <div class="scene-list-wrap">
-        <div class="scene-list-head"><span>씬 (Scene) 목록</span><small class="muted">씬을 클릭하면 타임라인이 해당 시간으로 이동합니다 · 타임라인의 씬 블록은 드래그로 시간 조정</small></div>
+        <div class="scene-list-head"><span>씬 (Scene) 목록</span><small class="muted">씬을 클릭하면 타임라인이 해당 시간으로 이동합니다 · 타임라인의 씬 블록은 드래그로 시간 조정 · 트랙 더블클릭으로 씬 추가</small></div>
         <div id="sceneList" class="scene-list" aria-label="씬 목록"></div>
       </div>
       <div class="tl-edit row">
-        <button id="tlAdd" type="button">현재 시점에 씬 추가</button>
+        <button id="tlAdd" type="button" title="현재 송출 중인 연출을 재생 헤드 위치에 씬으로 추가">현재 시점에 씬 추가</button>
         <label>선택 씬 <select id="tlSel"></select></label>
         <label>시작(초) <input type="number" id="tlStart" min="0" step="0.1"></label>
         <label>이름 <input type="text" id="tlLabel" maxlength="30"></label>
@@ -289,6 +318,7 @@
   </div>
 </section>
 </section>
+<div id="tlToast" class="tl-toast hidden" role="status" aria-live="polite"></div>
 </main>
 
 <!-- QR · ROOM SETTINGS DRAWER -->

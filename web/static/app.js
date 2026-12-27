@@ -472,6 +472,37 @@
       simOverride = st; simOverrideStart = startMs || 0; simOverrideWall = performance.now();
       $("stateLabel").textContent = st ? ("시뮬레이션 · " + (CL.EFFECT_KO[st.effect] || st.effect)) : (state ? (CL.EFFECT_KO[state.effect] || state.effect) : "");
     },
+    // Current lighting state as configured in the right inspector (not yet applied).
+    inspectorCommand: function () {
+      var fx = ($("inspector") && $("inspector").dataset.fx) || "solid";
+      switch (fx) {
+        case "gradient": return { effect: "gradient", color: up("gradA"), color2: up("gradB"), speed: num("gradSpeed") };
+        case "pulse": return { effect: "pulse", color: up("pulseColor"), bpm: num("pulseBpm") };
+        case "strobe": { var hz = num("strobeHz"); return { effect: "strobe", color: up("strobeColor"), hz: (hz > 0 && hz <= 3) ? hz : 2 }; }
+        case "zones": {
+          var zc = {}; Object.keys(zoneInputs).forEach(function (z) { zc[z] = zoneInputs[z].value.toUpperCase(); });
+          return { effect: "zones", zoneColors: zc };
+        }
+        case "wave": return { effect: "wave", color: up("waveColor"), color2: up("waveBg"), speed: num("waveSpeed"), direction: $("waveDir").value };
+        case "ripple": return { effect: "ripple", color: up("rippleColor"), color2: up("rippleBg"), speed: num("rippleSpeed") };
+        case "rainbow": return { effect: "rainbow", speed: num("rainbowSpeed"), direction: $("rainbowDir").value, spread: $("rainbowSpread").value };
+        case "twinkle": return { effect: "twinkle", color: up("twinkleBase"), color2: up("twinkleSpark"), speed: num("twinkleSpeed") };
+        case "per_zone": {
+          var zp = {}, form = readPzForm();
+          zoneIds().forEach(function (z) { zp[z] = Object.assign({}, (z === pzSelected && form) ? form : (pzPrograms[z] || { effect: "solid", color: "#FFFFFF" })); });
+          return { effect: "per_zone", zonePrograms: zp };
+        }
+        default: return { effect: "solid", color: up("solidColor") };
+      }
+    },
+    // Primary / secondary colors currently chosen in the inspector.
+    inspectorColors: function () {
+      var fx = ($("inspector") && $("inspector").dataset.fx) || "solid";
+      var P = { solid: ["solidColor"], gradient: ["gradA", "gradB"], pulse: ["pulseColor"], wave: ["waveColor", "waveBg"], ripple: ["rippleColor", "rippleBg"], twinkle: ["twinkleBase", "twinkleSpark"], strobe: ["strobeColor"], per_zone: ["pzColor", "pzColor2"] };
+      var ids = P[fx];
+      if (!ids) return { color: up("solidColor"), color2: null, fx: fx };
+      return { color: up(ids[0]), color2: ids[1] ? up(ids[1]) : null, fx: fx };
+    },
     currentCommand: function () {
       if (!state) return { effect: "solid", color: "#FFFFFF" };
       var c = { effect: state.effect, color: state.color, color2: state.color2, bpm: state.bpm, hz: state.hz, speed: state.speed, direction: state.direction, spread: state.spread };

@@ -71,6 +71,19 @@
     }
   }
 
+  var freshId = null, freshTimer = null;
+  function markFresh(c) {
+    freshId = c.id;
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(function () { freshId = null; renderCues(); }, 950);
+  }
+  function syncUpdateBtn() {
+    var b = $("tlUpdateSel"); if (!b) return;
+    var on = tl.sel >= 0 && !!tl.cues[tl.sel];
+    b.disabled = !on;
+    b.textContent = on ? "선택 씬 업데이트 (씬 " + (tl.sel + 1) + ")" : "선택 씬 업데이트";
+  }
+
   var COLORS = { solid: "#6b7280", gradient: "#a855f7", pulse: "#f59e0b", strobe: "#ef4444", zones: "#10b981", wave: "#3b82f6", ripple: "#06b6d4", rainbow: "#ec4899", twinkle: "#6366f1", blackout: "#111827", per_zone: "#f97316" };
 
   function mmss(t) { var m = Math.floor(t / 60), ss = Math.floor(t % 60); return (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss; }
@@ -87,6 +100,7 @@
       el.style.width = Math.max(0.5, (Math.max(0, end - c.start)) / tl.duration * 100) + "%";
       el.style.backgroundColor = COLORS[(c.command || {}).effect] || "#555";
       el.textContent = mmss(c.start) + " " + c.label;
+      if (c.id === freshId) el.classList.add("fresh");
       el.title = "씬 " + (i + 1) + " · " + fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "") + " (드래그로 시간 이동)";
       attachDrag(el, c);
       box.appendChild(el);
@@ -99,6 +113,7 @@
     if (tl.sel >= 0 && tl.sel < tl.cues.length) sel.value = String(tl.sel);
     renderSceneList();
     markCuePads();
+    syncUpdateBtn();
   }
 
   function renderSceneList() {
@@ -175,6 +190,7 @@
       if (!down.moved && Math.abs(dx) < 4) return;
       down.moved = true;
       el.classList.add("dragging");
+      showDragTip(c.start);
       var t = down.start + dx / down.w * tl.duration;
       t = Math.max(0, Math.min(tl.duration, Math.round(t * 10) / 10));
       c.start = t;
@@ -185,6 +201,8 @@
       if (!down) return;
       var moved = down.moved; down = null;
       el.classList.remove("dragging");
+      hideDragTip();
+      if (moved) lastDragEnd = performance.now();
       if (moved) {
         sortCues();
         var i = tl.cues.indexOf(c);
@@ -199,13 +217,37 @@
       }
     }
     el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", function () { down = null; el.classList.remove("dragging"); });
+    el.addEventListener("pointercancel", function () { down = null; el.classList.remove("dragging"); hideDragTip(); });
+    el.addEventListener("dblclick", function (e) { e.stopPropagation(); });
     el.addEventListener("click", function (e) { e.stopPropagation(); });
+  }
+
+  var lastDragEnd = 0;
+  function showDragTip(t) {
+    var tip = $("tlDragTip"); if (!tip) return;
+    tip.textContent = fmt(t);
+    tip.style.left = (Math.max(0, Math.min(tl.duration, t)) / tl.duration * 100) + "%";
+    tip.classList.remove("hidden");
+  }
+  function hideDragTip() { var tip = $("tlDragTip"); if (tip) tip.classList.add("hidden"); }
+
+  function syncTransport() {
+    document.querySelectorAll("[data-tr=toggle]").forEach(function (b) {
+      b.classList.toggle("playing", tl.playing);
+      b.setAttribute("aria-pressed", tl.playing ? "true" : "false");
+      var ico = b.querySelector(".tr-ico"), lab = b.querySelector(".tr-label");
+      if (ico) ico.textContent = tl.playing ? "⏸" : "▶";
+      if (lab) lab.textContent = tl.playing ? "일시정지" : "재생";
+    });
+    var d = $("dock"); if (d) d.classList.toggle("playing", tl.playing);
   }
 
   function renderHead() {
     $("tlHead").style.left = (Math.min(tl.pos, tl.duration) / tl.duration * 100) + "%";
-    $("tlTime").textContent = fmt(tl.pos) + " / " + fmt(tl.duration);
+    var txt = fmt(tl.pos) + " / " + fmt(tl.duration);
+    $("tlTime").textContent = txt;
+    if ($("tlTimeBig")) $("tlTimeBig").textContent = txt;
+    syncTransport();
   }
 
   function drawWave() {
@@ -479,9 +521,37 @@
     renderHead(); renderCues();
   }
 
-  $("tlPlay").addEventListener("click", play);
-  $("tlPause").addEventListener("click", pause);
-  $("tlStop").addEventListener("click", stop);
+  function togglePlay() {
+    if (tl.playing) pause(); else play();
+    renderHead();
+  }
+  function seekTo(t) {
+    tl.pos = Math.max(0, Math.min(tl.duration, Math.round(t * 10) / 10));
+    if (tl.playing) { tl.lastTick = performance.now(); startAudio(tl.pos); }
+    tl.activeIdx = -2;
+    if (tl.mode === "sim" || tl.playing) applyActive(true);
+    renderHead();
+  }
+  function transportAction(a) {
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    if (a === "toggle") togglePlay();
+    else if (a === "stop") { stop(); syncTransport(); }
+    else if (a === "start") seekTo(0);
+    else if (a === "back") seekTo(tl.pos - 5);
+    else if (a === "fwd") seekTo(tl.pos + 5);
+  }
+  document.querySelectorAll("[data-tr]").forEach(function (b) {
+    b.addEventListener("click", function () { transportAction(b.dataset.tr); });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    if (!(e.key === "p" || e.key === "P" || e.code === "KeyP")) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (!window.CLAdmin || !CLAdmin.getRoom() || $("panel").classList.contains("hidden")) return;
+    e.preventDefault();
+    togglePlay();
+  });
   $("tlSpeed").addEventListener("change", function () {
     tl.speed = parseFloat($("tlSpeed").value) || 1;
     if (tl.playing) startAudio(tl.pos);
@@ -510,6 +580,100 @@
     if (tl.playing) startAudio(t);
     tl.activeIdx = -2; applyActive(true);
     renderHead();
+  });
+
+  $("tlTrack").addEventListener("dblclick", function (e) {
+    if (e.target.closest(".tl-cue")) return;
+    if (performance.now() - lastDragEnd < 450) return;
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    var r = $("tlTrack").getBoundingClientRect();
+    var t = Math.max(0, Math.min(tl.duration, (e.clientX - r.left) / (r.width || 1) * tl.duration));
+    t = Math.round(t * 10) / 10;
+    seekTo(t);
+    var c = insertScene(inspectorCmd(), t, null);
+    toast(fmt(c.start) + "에 씬 추가됨");
+  });
+
+  // ---------------- quick effect insert ----------------
+  var toastTimer = null;
+  function toast(t) {
+    var el = $("tlToast"); if (!el) { tlMsg(t); return; }
+    el.textContent = t; el.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 1800);
+    tlMsg(t);
+  }
+  function inspectorCmd() {
+    if (CLAdmin.inspectorCommand) { try { return clone(CLAdmin.inspectorCommand()); } catch (e) {} }
+    return clone(CLAdmin.currentCommand());
+  }
+  function inspectorColors() {
+    if (CLAdmin.inspectorColors) { try { return CLAdmin.inspectorColors(); } catch (e) {} }
+    return { color: "#FFFFFF", color2: null, fx: "solid" };
+  }
+  function chipCommand(fx) {
+    var ic = inspectorColors();
+    var col = ic.color || "#FFFFFF", col2 = ic.color2;
+    switch (fx) {
+      case "solid": return { effect: "solid", color: col };
+      case "wave": return { effect: "wave", color: col === "#FFFFFF" && ic.fx === "solid" ? "#0A84FF" : col, color2: col2 || "#101030", speed: 1, direction: $("waveDir") ? $("waveDir").value : "fb" };
+      case "ripple": return { effect: "ripple", color: col === "#FFFFFF" && ic.fx === "solid" ? "#00E5FF" : col, color2: col2 || "#05051A", speed: 1.2 };
+      case "twinkle": return { effect: "twinkle", color: ic.fx === "solid" || ic.fx === "rainbow" || ic.fx === "zones" ? "#1B2A6B" : col, color2: col2 || "#FFFFFF", speed: 1 };
+      case "rainbow": return { effect: "rainbow", speed: 1.2, direction: "lr", spread: "zones" };
+      case "per_zone": {
+        if (ic.fx === "per_zone") { var pc = inspectorCmd(); if (pc.effect === "per_zone") return pc; }
+        var zp = {};
+        CL.layout(settings()).cells.forEach(function (c, i) {
+          var even = (c.row + c.col) % 2 === 0;
+          zp[c.id] = even ? { effect: "pulse", color: col === "#FFFFFF" ? "#FF2D55" : col, color2: "#FFFFFF", bpm: 120, hz: 2, speed: 1 } : { effect: "pulse", color: col2 || "#0A84FF", color2: "#FFFFFF", bpm: 60, hz: 2, speed: 1 };
+        });
+        return { effect: "per_zone", zonePrograms: zp };
+      }
+      case "blackout": return { effect: "blackout" };
+    }
+    return { effect: "solid", color: col };
+  }
+  function insertScene(cmd, t, label) {
+    t = Math.max(0, Math.min(tl.duration, Math.round(t * 10) / 10));
+    var c = { id: uid(), start: t, label: (label || CL.EFFECT_KO[cmd.effect] || cmd.effect).slice(0, 30), command: clone(cmd) };
+    tl.cues.push(c);
+    sortCues();
+    tl.sel = tl.cues.indexOf(c);
+    $("tlStart").value = c.start; $("tlLabel").value = c.label;
+    markFresh(c);
+    tl.activeIdx = -2;
+    if (tl.mode === "sim" || tl.playing) applyActive(true);
+    renderCues();
+    markChanged();
+    return c;
+  }
+  $("tlAddCurrent").addEventListener("click", function () {
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    var c = insertScene(inspectorCmd(), tl.pos, null);
+    toast(fmt(c.start) + "에 현재 설정 씬 추가됨 · " + c.label);
+  });
+  document.querySelectorAll(".fx-chip[data-add-fx]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+      var c = insertScene(chipCommand(b.dataset.addFx), tl.pos, null);
+      toast(fmt(c.start) + "에 씬 추가됨 · " + c.label);
+    });
+  });
+  $("tlUpdateSel").addEventListener("click", function () {
+    var c = tl.cues[tl.sel];
+    if (!c) { toast("업데이트할 씬을 먼저 선택하세요."); return; }
+    var old = c.command || {};
+    var cmd = inspectorCmd();
+    var oldKo = CL.EFFECT_KO[old.effect] || old.effect;
+    if (c.label === oldKo) c.label = (CL.EFFECT_KO[cmd.effect] || cmd.effect).slice(0, 30);
+    c.command = cmd;
+    $("tlLabel").value = c.label;
+    markFresh(c);
+    tl.activeIdx = -2;
+    if (tl.mode === "sim" || tl.playing) applyActive(true);
+    renderCues();
+    markChanged();
+    toast("씬 " + (tl.sel + 1) + " · " + fmt(c.start) + " 업데이트됨 · " + (CL.EFFECT_KO[cmd.effect] || cmd.effect));
   });
 
   // ---------------- cue editing ----------------
