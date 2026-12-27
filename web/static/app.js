@@ -3,7 +3,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var lobby = $("lobby"), panel = $("panel"), badge = $("connBadge");
-  var room = null, token = null, ws = null, retry = 0, closedByUser = false;
+  var room = null, token = null, ws = null, retry = 0, closedByUser = false, lostRetries = 0;
   var state = null, cues = [], settings = null, counts = { total: 0, zones: {} };
   var clock = new CL.Clock();
   var simOverrideWall = 0;
@@ -66,6 +66,7 @@
     $("opToken").value = tok;
     $("joinUrl").value = location.origin + "/join/" + code;
     $("qr").src = "/api/rooms/" + code + "/qr.svg";
+    requestPreview();
     connect();
   }
 
@@ -84,7 +85,7 @@
     var sock = ws;
     sock.addEventListener("open", function () {
       sock.send(JSON.stringify({ type: "hello", role: "operator", room: room, token: token }));
-      retry = 0;
+      retry = 0; lostRetries = 0;
       setBadge("연결됨", "ok");
       clock = new CL.Clock();
       ping(sock);
@@ -92,7 +93,7 @@
     sock.addEventListener("message", function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.type === "state") {
-        state = m.state; $("stateLabel").textContent = CL.EFFECT_KO[state.effect] || state.effect;
+        state = m.state; requestPreview(); $("stateLabel").textContent = CL.EFFECT_KO[state.effect] || state.effect;
         if (state.zonePrograms && settings) {
           zoneIds().forEach(function (z) { if (state.zonePrograms[z]) pzPrograms[z] = Object.assign({}, state.zonePrograms[z]); });
           loadPzForm();
@@ -107,7 +108,18 @@
     });
     sock.addEventListener("close", function (ev) {
       if (closedByUser || sock !== ws) return;
-      if (ev.code === 4001 || ev.code === 4004) { leave(); msg("lobbyMsg", "방이 종료되었거나 인증이 만료되었습니다."); return; }
+      if (ev.code === 4001 || ev.code === 4004) {
+        // The embedded server may have restarted. Rooms are persisted by the desktop app, so retry
+        // for a short while before giving up; the operator's timeline / show stays intact meanwhile.
+        if (room && token && lostRetries < 8) {
+          lostRetries++;
+          setBadge("서버 복구 확인 중…", "bad");
+          setTimeout(function () { if (!closedByUser) connect(); }, 700);
+          return;
+        }
+        lostRetries = 0;
+        leave(); msg("lobbyMsg", "방이 종료되었거나 인증이 만료되었습니다. 쇼 내용은 이 화면에 임시 자동저장되어 있습니다."); return;
+      }
       setBadge("재연결 중…", "bad");
       var delay = Math.min(10000, 500 * Math.pow(2, retry++));
       setTimeout(function () { if (!closedByUser) connect(); }, delay);
@@ -134,6 +146,7 @@
   function applySettings(s) {
     var prev = settings;
     settings = s;
+    requestPreview();
     $("eventTitleTop").textContent = s.title;
     $("setTitle").value = s.title;
     setRadio("setMode", s.layoutMode); setRadio("setPreset", s.layoutPreset);
@@ -230,7 +243,7 @@
     return { effect: $("pzEffect").value, color: $("pzColor").value.toUpperCase(), color2: $("pzColor2").value.toUpperCase(),
       bpm: parseFloat($("pzBpm").value) || 60, hz: hz, speed: parseFloat($("pzSpeed").value) || 1 };
   }
-  function selectPzZone(z) { pzSelected = z; $("pzZone").value = z; loadPzForm(); }
+  function selectPzZone(z) { pzSelected = z; $("pzZone").value = z; loadPzForm(); requestPreview(); }
   $("pzZone").addEventListener("change", function () { selectPzZone($("pzZone").value); });
   function sendPz() {
     var zp = {};
@@ -264,6 +277,7 @@
     $("simMap").classList.remove("editing");
     simCells = unified ? {} : CL.renderMap($("simMap"), settings, { counts: true });
     showCounts();
+    requestPreview();
   }
 
   function buildZoneInputs() {
@@ -298,45 +312,76 @@
     if (r + g + b < 24) return null;
     return function (a) { return "rgba(" + r + "," + g + "," + b + "," + a + ")"; };
   }
-  function glow(el, col) {
-    var lit = !!col && !/^#0{3,6}$/i.test(col) && !/^rgb\(0,\s*0,\s*0\)$/.test(col);
-    var c = rgba(col);
-    var v = lit && c ? "0 0 14px " + c(0.75) + ", 0 0 40px " + c(0.5) + ", 0 0 70px " + c(0.22) + ", inset 0 0 0 1px " + c(0.6) : "";
-    if (el._glow !== v) { el.style.boxShadow = v; el._glow = v; }
+  // Stage preview renderer.
+  // Performance: the preview used to repaint every zone cell on every display frame
+  // (60-120 Hz on ProMotion Macs) and re-wrote multi-layer box-shadow glows, which kept the
+  // GPU/renderer busy. Now it renders at most ~30 fps, only while the shown effect is
+  // actually animated, and paints background only (no per-frame box-shadow).
+  // Static effects (solid / zones / blackout) render once whenever something changes.
+  var PREVIEW_MIN_MS = 1000 / 30 - 1.5;
+  var rafId = 0, lastDrawAt = -1e9, previewDraws = 0;
+  var ANIMATED = { gradient: 1, pulse: 1, strobe: 1, wave: 1, ripple: 1, rainbow: 1, twinkle: 1 };
+  function isAnimated(view) {
+    if (!view) return false;
+    if (view.effect === "per_zone") {
+      var progs = view.zonePrograms || {};
+      for (var z in progs) { if (progs[z] && ANIMATED[progs[z].effect]) return true; }
+      return false;
+    }
+    return !!ANIMATED[view.effect];
+  }
+  function currentView() { return simOverride || state; }
+  function setBg(el, v) { if (el._bg !== v) { el._bg = v; el.style.background = v; } }
+  function setBgc(el, v) { if (el._bgc !== v) { el._bgc = v; el.style.backgroundColor = v; } }
+
+  function drawPreview() {
+    previewDraws++;
+    if (!(settings && !panel.classList.contains("hidden"))) return;
+    var now = clock.now();
+    var virtual = $("simVirtual").checked;
+    var view = state;
+    if (simOverride) { view = simOverride; now = simOverrideStart + (performance.now() - simOverrideWall); }
+    if (settings.layoutMode === "unified") {
+      setBgc($("simUnified"), view ? CL.colorAt(view, "", now, settings, 1) : "#000");
+    } else {
+      var L = CL.layout(settings);
+      L.cells.forEach(function (c, i) {
+        var el = simCells[c.id]; if (!el) return;
+        el.classList.toggle("pz-sel", c.id === pzSelected);
+        if (!view) { setBg(el, "#000"); return; }
+        var tw = view.effect === "twinkle" || (view.effect === "per_zone" && view.zonePrograms && view.zonePrograms[c.id] && view.zonePrograms[c.id].effect === "twinkle");
+        if (tw && virtual) {
+          var cols = [];
+          for (var k = 0; k < 3; k++) cols.push(CL.colorAt(view, c.id, now, settings, i * 3 + k + 1));
+          setBg(el, "linear-gradient(90deg," + cols[0] + " 0 33%," + cols[1] + " 33% 66%," + cols[2] + " 66% 100%)");
+        } else {
+          setBg(el, CL.colorAt(view, c.id, now, settings, virtual ? i + 1 : 0));
+        }
+      });
+    }
   }
 
-  function frame() {
-    if (settings && !panel.classList.contains("hidden")) {
-      var now = clock.now();
-      var virtual = $("simVirtual").checked;
-      var view = state;
-      if (simOverride) { view = simOverride; now = simOverrideStart + (performance.now() - simOverrideWall); }
-      if (settings.layoutMode === "unified") {
-        $("simUnified").style.backgroundColor = view ? CL.colorAt(view, "", now, settings, 1) : "#000";
-      } else {
-        var L = CL.layout(settings);
-        L.cells.forEach(function (c, i) {
-          var el = simCells[c.id]; if (!el) return;
-          el.classList.toggle("pz-sel", c.id === pzSelected);
-          if (!view) { el.style.backgroundColor = "#000"; el.style.boxShadow = ""; return; }
-          var tw = view.effect === "twinkle" || (view.effect === "per_zone" && view.zonePrograms && view.zonePrograms[c.id] && view.zonePrograms[c.id].effect === "twinkle");
-          if (tw && virtual) {
-            // show several virtual phones per zone with different twinkle phases
-            var cols = [];
-            for (var k = 0; k < 3; k++) cols.push(CL.colorAt(view, c.id, now, settings, i * 3 + k + 1));
-            el.style.background = "linear-gradient(90deg," + cols[0] + " 0 33%," + cols[1] + " 33% 66%," + cols[2] + " 66% 100%)";
-            glow(el, cols[0]);
-          } else {
-            var col = CL.colorAt(view, c.id, now, settings, virtual ? i + 1 : 0);
-            el.style.background = col;
-            glow(el, col);
-          }
-        });
-      }
-    }
-    requestAnimationFrame(frame);
+  function frame(ts) {
+    rafId = 0;
+    if (document.hidden) return;
+    var t = typeof ts === "number" ? ts : performance.now();
+    if (t - lastDrawAt < PREVIEW_MIN_MS) { schedulePreview(); return; }
+    lastDrawAt = t;
+    drawPreview();
+    if (isAnimated(currentView()) && settings && !panel.classList.contains("hidden")) schedulePreview();
   }
-  requestAnimationFrame(frame);
+  function schedulePreview() {
+    if (rafId) return;
+    rafId = requestAnimationFrame(frame);
+  }
+  function requestPreview() {
+    if (document.hidden) return;
+    schedulePreview();
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { lastDrawAt = -1e9; requestPreview(); } });
+  if ($("simVirtual")) $("simVirtual").addEventListener("change", function () { requestPreview(); });
+  window.CLPreview = { request: requestPreview, draws: function () { return previewDraws; }, animated: function () { return isAnimated(currentView()); }, running: function () { return !!rafId; } };
+  requestPreview();
 
   // ---------------- effects ----------------
   document.querySelectorAll("button.apply").forEach(function (b) {
@@ -383,12 +428,8 @@
   function isTyping(el) { return el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA"); }
   document.addEventListener("keydown", function (e) {
     if (panel.classList.contains("hidden") || isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === "Space") { e.preventDefault(); blackout(); return; }
+    // Space = play/pause (timeline.js). Esc = emergency blackout (timeline.js). 1-9 = arm scene (timeline.js).
     if (e.key && e.key.toLowerCase() === "t") { $("btnTap").click(); return; }
-    if (/^[1-9]$/.test(e.key)) {
-      var c = cues[parseInt(e.key, 10) - 1];
-      if (c) sendCmd({ type: "cue_trigger", id: c.id });
-    }
   });
 
   var CUE_FX_COLOR = { gradient: "#A855F7", rainbow: "#EC4899", blackout: "#1A1C22", per_zone: "#F97316" };
@@ -401,7 +442,7 @@
   }
 
   function renderCues() {
-    var list = $("cueList"); list.textContent = "";
+    var list = $("cueList"); if (!list || list.classList.contains("scene-pads")) return; list.textContent = "";
     cues.forEach(function (c, i) {
       var wrap = document.createElement("div"); wrap.className = "cue";
       var b = document.createElement("button");
@@ -422,7 +463,7 @@
     });
   }
 
-  $("cueForm").addEventListener("submit", function (e) {
+  if ($("cueForm")) $("cueForm").addEventListener("submit", function (e) {
     e.preventDefault();
     var name = $("cueName").value.trim();
     if (!name) { msg("panelMsg", "큐 이름을 입력하세요."); return; }
@@ -470,6 +511,7 @@
     serverNow: function () { return clock.now(); },
     setSimOverride: function (st, startMs) {
       simOverride = st; simOverrideStart = startMs || 0; simOverrideWall = performance.now();
+      requestPreview();
       $("stateLabel").textContent = st ? ("시뮬레이션 · " + (CL.EFFECT_KO[st.effect] || st.effect)) : (state ? (CL.EFFECT_KO[state.effect] || state.effect) : "");
     },
     // Current lighting state as configured in the right inspector (not yet applied).

@@ -447,3 +447,35 @@ body.layout-editing .split-h { display: none; }
 .tl-trim::after { content: ""; position: absolute; left: 2px; top: 25%; bottom: 25%; width: 2px; border-radius: 2px; background: #ffffff00; transition: background .12s; }
 .tl-cue:hover .tl-trim::after { background: #ffffffaa; }
 .tl-cue.trimming { outline: 2px solid #FFD60A; }
+
+/* 20-minute show navigation */
+.nav-jump { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.nav-jump button { padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
+.tl-jump { width: 62px; padding: 5px 6px; border-radius: 8px; border: 1px solid var(--line); background: #0A0B0F; color: var(--fg); font: inherit; font-size: .8rem; font-variant-numeric: tabular-nums; text-align: center; }
+.fcp-bar { flex-wrap: wrap; }
+
+/* ===== Scene-first show controller ===== */
+.scene-tl-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 4px 2px; }
+.scene-tl-head b { font-size: 1rem; }
+.scene-tl-head button { padding: 5px 10px; font-size: .82rem; }
+.scene-arm { font-size: .78rem; padding: 3px 9px; border-radius: 999px; border: 1px solid #ffffff22; color: #cfd5e3; }
+.scene-arm.armed { background: rgba(255,214,10,.14); border-color: rgba(255,214,10,.55); color: #FFE27A; }
+.scene-arm.playing { background: rgba(48,209,88,.16); border-color: rgba(48,209,88,.6); color: #7CF0A0; }
+.scene-arm.paused { background: rgba(90,140,255,.14); border-color: rgba(90,140,255,.5); color: #A9C4FF; }
+.scene-order-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.scene-order-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.scene-order-tools button { padding: 4px 8px; font-size: .78rem; }
+.scene-pads { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 6px; }
+.scene-pad { position: relative; flex: 0 0 auto; min-width: 150px; max-width: 220px; display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px 10px 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: #141720; color: var(--fg); cursor: pointer; font: inherit; }
+.scene-pad::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; border-radius: 4px; background: var(--pad-accent, #8E95A5); }
+.scene-pad.active { border-color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,.6), 0 0 18px rgba(255,255,255,.14); }
+.scene-pad.playing { border-color: #30D158; box-shadow: 0 0 0 1px rgba(48,209,88,.7), 0 0 20px rgba(48,209,88,.35); }
+.scene-pad .sp-top { display: flex; align-items: center; gap: 6px; }
+.scene-pad .sp-no { display: inline-flex; min-width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 6px; background: #ffffff14; font-size: .74rem; font-weight: 700; }
+.scene-pad .sp-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scene-pad .sp-meta { display: flex; gap: 8px; font-size: .74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.scene-pad .sp-auto { color: #7CF0A0; }
+.scene-pad input.sp-rename { width: 100%; font: inherit; font-weight: 700; background: #0A0B0F; color: var(--fg); border: 1px solid #5B8DEF; border-radius: 6px; padding: 1px 4px; }
+
+.stage-card { overflow: hidden; }
+.cue-pad.scene-order { position: relative; z-index: 2; }

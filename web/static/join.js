@@ -7,7 +7,7 @@
   var code = m ? decodeURIComponent(m[1]).toUpperCase() : "";
   var params = new URLSearchParams(location.search);
   var qrZone = (params.get("zone") || "").trim();
-  var zone = "", zoneLocked = false, ws = null, retry = 0, joined = false, state = null, settings = null, wakeLock = null, hudTimer = null;
+  var zone = "", zoneLocked = false, ws = null, retry = 0, goneRetries = 0, joined = false, state = null, settings = null, wakeLock = null, hudTimer = null;
   var clock = new CL.Clock();
   var pickCells = {}, hudCells = {};
   var seed = Math.floor(Math.random() * 100000) + 1;
@@ -151,7 +151,7 @@
     ws = sock;
     sock.addEventListener("open", function () {
       sock.send(JSON.stringify({ type: "hello", role: "audience", room: code, zone: isUnified() ? "" : zone }));
-      retry = 0;
+      retry = 0; goneRetries = 0;
       setStatus("연결됨");
       clock = new CL.Clock();
       ping(sock);
@@ -165,6 +165,13 @@
     });
     sock.addEventListener("close", function (ev) {
       if (!joined || sock !== ws) return;
+      if (ev.code === 4004 && goneRetries < 10) {
+        // server may be restarting (desktop app auto-restart); rooms are restored from disk
+        goneRetries++;
+        setStatus("재연결 중…");
+        setTimeout(function () { if (joined) connect(); }, 1000);
+        return;
+      }
       if (ev.code === 4004) { setStatus("방이 종료되었습니다"); return; }
       setStatus("재연결 중…");
       var delay = Math.min(15000, 500 * Math.pow(2, retry++)) * (0.7 + Math.random() * 0.6);

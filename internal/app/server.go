@@ -100,8 +100,13 @@ func New(cfg Config) *Server {
 		HandshakeTimeout: 10 * time.Second,
 		CheckOrigin:      s.checkOrigin,
 	}
+	s.loadRooms()
 	s.wg.Add(1)
 	go s.janitor()
+	if s.stateFile() != "" {
+		s.wg.Add(1)
+		go s.persistLoop()
+	}
 	return s
 }
 
@@ -114,6 +119,7 @@ func (s *Server) Close() {
 		close(s.stop)
 	}
 	s.wg.Wait()
+	s.saveRooms()
 	s.hub.mu.Lock()
 	var all []*client
 	for _, r := range s.hub.rooms {
@@ -148,7 +154,7 @@ func (s *Server) janitor() {
 	}
 }
 
-const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -662,8 +668,9 @@ func (s *Server) readLoop(conn *websocket.Conn, c *client, rm *room) {
 		}
 		last = now
 		if tokens < 1 {
-			wsClose(conn, websocket.ClosePolicyViolation, "rate")
-			return
+			// Drop excess messages instead of disconnecting: a live operator scrubbing quickly
+			// across many scenes must never be kicked off mid-show.
+			continue
 		}
 		tokens--
 		var m inMsg
@@ -878,3 +885,17 @@ func (l *ipLimiter) gc() {
 }
 
 var _ = context.Background
+
+func (s *Server) persistLoop() {
+	defer s.wg.Done()
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			s.saveRooms()
+		}
+	}
+}

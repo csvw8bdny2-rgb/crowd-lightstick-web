@@ -35,7 +35,7 @@
     <button type="button" id="btnRoomDrawer" class="tb-btn">QR · 방 설정</button>
     <button type="button" id="btnEditToggle" class="tb-btn edit-toggle">구획 편집</button>
     <button type="button" id="btnOpenAudience" class="tb-btn">관객 창</button>
-    <button type="button" id="btnBlackout" class="blackout">■ 암전 <kbd>Space</kbd></button>
+    <button type="button" id="btnBlackout" class="blackout" title="비상 암전 (Esc)">■ 암전 <kbd>Esc</kbd></button>
   </div>
 </header>
 
@@ -135,14 +135,21 @@
       </div>
     </div>
 
-    <div class="cue-pad">
-      <div class="cue-pad-head"><span>CUES · 씬 패드</span><small class="muted">숫자키 1~9</small></div>
+    <div class="cue-pad scene-order" id="sceneOrder">
+      <div class="cue-pad-head scene-order-head">
+        <span id="sceneOrderSummary">씬 순서 · 1개 씬 · 총 00:30</span>
+        <span class="scene-order-tools" role="group" aria-label="씬 순서 관리">
+          <button type="button" id="btnSceneAdd" title="새 씬 추가 (현재 이펙트로 시작)">+ 새 씬</button>
+          <button type="button" id="btnSceneLeft" title="선택한 씬을 앞으로 이동">◀</button>
+          <button type="button" id="btnSceneRight" title="선택한 씬을 뒤로 이동">▶</button>
+          <button type="button" id="btnSceneDup" title="선택한 이펙트 블록 복제">복제</button>
+          <button type="button" id="btnSceneDel" title="선택한 씬 삭제">삭제</button>
+          <label class="check small" title="켜면 씬을 클릭할 때 바로 00:00부터 재생합니다. 끄면 클릭 시 준비(00:00)만 합니다."><input type="checkbox" id="sceneClickPlay"> 클릭 시 자동 재생</label>
+        </span>
+        <small class="muted">클릭: 준비(00:00) · 더블클릭: 바로 재생 · 숫자키 1~9</small>
+      </div>
       <div class="cue-row">
-        <div id="cueList" class="cues"></div>
-        <form id="cueForm" class="cue-save" autocomplete="off">
-          <input id="cueName" maxlength="30" placeholder="큐 이름" aria-label="새 큐 이름">
-          <button type="submit" title="현재 연출을 새 큐로 저장">+ 큐 저장</button>
-        </form>
+        <div id="cueList" class="cues scene-pads" role="list" aria-label="씬 순서"></div>
       </div>
     </div>
   </section>
@@ -243,11 +250,11 @@
 <div id="dockResize" class="dock-resize split-h" role="separator" aria-orientation="horizontal" title="위아래로 드래그하여 타임라인 높이 조절 · 더블클릭하면 기본 높이"></div>
 <section class="dock collapsed" id="dock">
   <div class="dock-bar">
-    <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬 타임라인 <span class="chev">▾</span></button>
+    <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬별 타임라인 <span class="chev">▾</span></button>
     <div class="transport-cluster compact" role="group" aria-label="타임라인 재생 제어">
       <button type="button" class="tr-nav" data-tr="start" title="처음으로 (00:00)">⏮</button>
       <button type="button" class="tr-nav" data-tr="back" title="5초 뒤로">-5초</button>
-      <button type="button" id="tlPlay" class="tr-toggle" data-tr="toggle" title="재생 / 일시정지 (P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
+      <button type="button" id="tlPlay" class="tr-toggle" data-tr="toggle" title="재생 / 일시정지 (Space / P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
       <button type="button" class="tr-stop" data-tr="stop" title="정지 (처음으로)">⏹ 정지</button>
       <button type="button" class="tr-nav" data-tr="fwd" title="5초 앞으로">+5초</button>
     </div>
@@ -261,11 +268,18 @@
     <span id="musicInfo" class="muted small dock-music">음원 없음</span>
   </div>
   <div class="dock-body">
+    <div class="scene-tl-head" id="sceneTlHead">
+      <button type="button" id="btnPrevShowScene" title="이전 씬 준비">◀ 이전 씬</button>
+      <b id="activeSceneTitle">1. 씬 1 타임라인</b>
+      <span id="sceneArmState" class="scene-arm armed">준비됨 (Space / ▶ 재생)</span>
+      <button type="button" id="btnNextShowScene" title="다음 씬 준비">다음 씬 ▶</button>
+      <label class="check small" title="이 씬이 끝나면 다음 씬으로 넘어가 자동 재생합니다. 끄면 끝에서 멈춥니다 (MC 토크 등)."><input type="checkbox" id="sceneAutoNext" checked> 끝나면 다음 씬 자동 재생</label>
+    </div>
     <div class="music-card">
       <div class="row">
         <label class="file-label">음원 파일 첨부 <input type="file" id="audioFile" accept="audio/*"></label>
         <button id="btnSample" type="button">샘플 음원</button>
-        <button id="btnAutoCue" type="button" class="primary">음원 분석 · 씬 자동 생성</button>
+        <button id="btnAutoCue" type="button" class="primary">음원 분석 · 이펙트 자동 생성</button>
         <label class="check"><input type="checkbox" id="liveBeat"> 실시간 비트 반응 (최대 3Hz)</label>
       </div>
       <p id="analysisInfo" class="muted small"></p>
@@ -275,7 +289,7 @@
         <div class="transport-cluster" role="group" aria-label="타임라인 재생 제어">
           <button type="button" class="tr-nav" data-tr="start" title="처음으로 (00:00)">⏮ 처음</button>
           <button type="button" class="tr-nav" data-tr="back" title="5초 뒤로">-5초</button>
-          <button type="button" id="tlPause" class="tr-toggle big" data-tr="toggle" title="재생 / 일시정지 (P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
+          <button type="button" id="tlPause" class="tr-toggle big" data-tr="toggle" title="재생 / 일시정지 (Space / P)" aria-pressed="false"><span class="tr-ico">▶</span><span class="tr-label">재생</span></button>
           <button type="button" id="tlStop" class="tr-stop" data-tr="stop" title="정지 (처음으로)">⏹ 정지</button>
           <button type="button" class="tr-nav" data-tr="fwd" title="5초 앞으로">+5초</button>
         </div>
@@ -299,11 +313,20 @@
         <button type="button" id="tlSnapToggle" class="on" aria-pressed="true" title="스냅 켜기/끄기 (N) · 눈금선과 이웃 씬 경계에 맞춤">스냅</button>
         <button type="button" id="tlSkimToggle" class="on" aria-pressed="true" title="스키머 켜기/끄기 (S) · 마우스 위치의 시간 미리보기">스키머</button>
         <span class="fcp-sep"></span>
-        <button type="button" id="tlSplit" title="재생 헤드 위치에서 씬을 둘로 분할 (B)">✂ 분할</button>
-        <button type="button" id="tlDupBar" title="선택한 씬 복제">복제</button>
-        <button type="button" id="tlDelBar" title="선택한 씬 삭제 (Delete)">삭제</button>
+        <button type="button" id="tlSplit" title="재생 헤드 위치에서 이펙트 블록을 둘로 분할 (B)">✂ 분할</button>
+        <button type="button" id="tlDupBar" title="선택한 이펙트 블록 복제">복제</button>
+        <button type="button" id="tlDelBar" title="선택한 이펙트 블록 삭제 (Delete)">삭제</button>
         <button type="button" id="tlMarker" title="재생 헤드 위치에 마커 추가 (M) · 마커 클릭 시 이동, 우클릭 또는 × 로 삭제">◆ 마커</button>
         <span class="fcp-sep"></span>
+        <span class="fcp-sep"></span>
+        <span class="nav-jump" role="group" aria-label="빠른 이동">
+          <button type="button" id="tlPrevScene" title="이전 이펙트 블록 ([)">◀ 블록</button>
+          <button type="button" id="tlNextScene" title="다음 이펙트 블록 (])">블록 ▶</button>
+          <button type="button" id="tlPrevMarker" title="이전 마커 (Shift+[)">◀ ◆</button>
+          <button type="button" id="tlNextMarker" title="다음 마커 (Shift+])">◆ ▶</button>
+          <input type="text" id="tlJump" class="tl-jump" placeholder="12:30" inputmode="decimal" aria-label="이동할 시간 (MM:SS)" title="시간 입력 후 Enter: 예) 12:30 또는 750">
+          <button type="button" id="tlJumpBtn" title="입력한 시간으로 이동">이동</button>
+        </span>
         <button type="button" id="tlFit" title="전체 보기 (Shift+Z) · 확대 1x로 되돌리고 처음으로 스크롤">전체 보기</button>
         <button type="button" id="tlHelp" class="fcp-help" aria-expanded="false" title="단축키 안내">?</button>
         <span id="fcpInfo" class="muted small fcp-info"></span>
@@ -312,35 +335,37 @@
         <div class="shortcut-head"><b>타임라인 단축키</b><button type="button" id="shortcutClose" title="닫기">×</button></div>
         <dl class="shortcut-list">
           <dt><kbd>P</kbd></dt><dd>재생 / 일시정지</dd>
-          <dt><kbd>Space</kbd></dt><dd>비상 암전</dd>
+          <dt><kbd>Space</kbd></dt><dd>재생 / 일시정지</dd>
+          <dt><kbd>Esc</kbd></dt><dd>비상 암전</dd>
+          <dt><kbd>1</kbd>~<kbd>9</kbd></dt><dd>씬 준비 (00:00)</dd>
           <dt><kbd>N</kbd></dt><dd>스냅 켜기/끄기</dd>
-          <dt><kbd>B</kbd></dt><dd>재생 헤드에서 씬 분할</dd>
+          <dt><kbd>B</kbd></dt><dd>재생 헤드에서 이펙트 블록 분할</dd>
           <dt><kbd>M</kbd></dt><dd>마커 추가</dd>
           <dt><kbd>S</kbd></dt><dd>스키머 켜기/끄기</dd>
           <dt><kbd>Shift</kbd>+<kbd>Z</kbd></dt><dd>전체 보기</dd>
           <dt><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></dt><dd>실행취소</dd>
           <dt><kbd>⌘/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></dt><dd>다시실행</dd>
-          <dt><kbd>Delete</kbd></dt><dd>선택한 씬 삭제</dd>
+          <dt><kbd>Delete</kbd></dt><dd>선택한 이펙트 블록 삭제</dd>
         </dl>
         <p class="muted small">입력 칸에 타이핑 중일 때는 단축키가 동작하지 않습니다.</p>
       </div>
       <div class="fx-insert" role="group" aria-label="빠른 이펙트 추가">
         <span class="fx-insert-label">빠른 이펙트 추가</span>
-        <button type="button" id="tlAddCurrent" class="primary" title="오른쪽 이펙트 설정의 현재 상태를 재생 헤드 위치에 씬으로 추가">+ 현재 설정 추가</button>
+        <button type="button" id="tlAddCurrent" class="primary" title="오른쪽 이펙트 설정의 현재 상태를 재생 헤드 위치에 이펙트 블록으로 추가">+ 현재 설정 추가</button>
         <span class="fx-chips">
-          <button type="button" class="fx-chip" data-add-fx="solid" title="재생 헤드 위치에 단색 씬 추가">+ 단색</button>
-          <button type="button" class="fx-chip" data-add-fx="wave" title="재생 헤드 위치에 웨이브 씬 추가">+ 웨이브</button>
-          <button type="button" class="fx-chip" data-add-fx="ripple" title="재생 헤드 위치에 파동 씬 추가">+ 파동</button>
-          <button type="button" class="fx-chip" data-add-fx="twinkle" title="재생 헤드 위치에 별빛 씬 추가">+ 별빛</button>
-          <button type="button" class="fx-chip" data-add-fx="rainbow" title="재생 헤드 위치에 무지개 씬 추가">+ 무지개</button>
-          <button type="button" class="fx-chip" data-add-fx="per_zone" title="재생 헤드 위치에 구역별 독립 연출 씬 추가">+ 구역별</button>
-          <button type="button" class="fx-chip" data-add-fx="blackout" title="재생 헤드 위치에 암전 씬 추가">+ 암전</button>
+          <button type="button" class="fx-chip" data-add-fx="solid" title="재생 헤드 위치에 단색 이펙트 블록 추가">+ 단색</button>
+          <button type="button" class="fx-chip" data-add-fx="wave" title="재생 헤드 위치에 웨이브 이펙트 블록 추가">+ 웨이브</button>
+          <button type="button" class="fx-chip" data-add-fx="ripple" title="재생 헤드 위치에 파동 이펙트 블록 추가">+ 파동</button>
+          <button type="button" class="fx-chip" data-add-fx="twinkle" title="재생 헤드 위치에 별빛 이펙트 블록 추가">+ 별빛</button>
+          <button type="button" class="fx-chip" data-add-fx="rainbow" title="재생 헤드 위치에 무지개 이펙트 블록 추가">+ 무지개</button>
+          <button type="button" class="fx-chip" data-add-fx="per_zone" title="재생 헤드 위치에 구역별 독립 연출 이펙트 블록 추가">+ 구역별</button>
+          <button type="button" class="fx-chip" data-add-fx="blackout" title="재생 헤드 위치에 암전 이펙트 블록 추가">+ 암전</button>
         </span>
-        <button type="button" id="tlUpdateSel" disabled title="선택한 씬을 오른쪽 이펙트 설정의 현재 상태로 덮어쓰기">선택 씬 업데이트</button>
-        <span class="muted small fx-insert-hint">타임라인 트랙을 더블클릭해도 그 위치에 현재 설정 씬이 추가됩니다</span>
+        <button type="button" id="tlUpdateSel" disabled title="선택한 이펙트 블록을 오른쪽 이펙트 설정의 현재 상태로 덮어쓰기">선택 블록 업데이트</button>
+        <span class="muted small fx-insert-hint">타임라인 트랙을 더블클릭해도 그 위치에 현재 설정 이펙트 블록이 추가됩니다</span>
       </div>
       <div id="tlScroll" class="tl-scroll">
-      <div id="tlTrack" class="tl-track" title="클릭·드래그: 재생 헤드 이동 (눈금 간격에 맞춤, Shift: 자유) · 더블클릭: 현재 설정 씬 추가">
+      <div id="tlTrack" class="tl-track" title="클릭·드래그: 재생 헤드 이동 (눈금 간격에 맞춤, Shift: 자유) · 더블클릭: 현재 설정 이펙트 블록 추가">
         <div id="tlGrid" class="tl-grid" aria-hidden="true"></div>
         <div id="tlSnapGuide" class="tl-snap-guide hidden"></div>
         <div id="tlDragTip" class="tl-drag-tip hidden"></div>
@@ -353,12 +378,12 @@
       </div>
       </div>
       <div class="scene-list-wrap">
-        <div class="scene-list-head"><span>씬 (Scene) 목록</span><small class="muted">씬을 클릭하면 타임라인이 해당 시간으로 이동합니다 · 타임라인의 씬 블록은 드래그로 시간 조정 · 트랙 더블클릭으로 씬 추가</small></div>
-        <div id="sceneList" class="scene-list" aria-label="씬 목록"></div>
+        <div class="scene-list-head"><span>이펙트 블록 (큐) 목록</span><small class="muted">블록을 클릭하면 해당 시간으로 이동합니다 · 타임라인의 이펙트 블록은 드래그로 시간 조정 · 트랙 더블클릭으로 블록 추가</small></div>
+        <div id="sceneList" class="scene-list" aria-label="이펙트 블록 목록"></div>
       </div>
       <div class="tl-edit row">
-        <button id="tlAdd" type="button" title="현재 송출 중인 연출을 재생 헤드 위치에 씬으로 추가">현재 시점에 씬 추가</button>
-        <label>선택 씬 <select id="tlSel"></select></label>
+        <button id="tlAdd" type="button" title="현재 송출 중인 연출을 재생 헤드 위치에 이펙트 블록으로 추가">현재 시점에 블록 추가</button>
+        <label>선택 블록 <select id="tlSel"></select></label>
         <label>시작(초) <input type="number" id="tlStart" min="0" step="0.1"></label>
         <label>이름 <input type="text" id="tlLabel" maxlength="30"></label>
         <button id="tlApply" type="button">수정</button>
@@ -368,7 +393,8 @@
         <button id="tlImportBtn" type="button">쇼 열기</button>
         <input type="file" id="tlImport" accept=".lshow,.json,application/json" class="hidden">
         <button id="btnRestoreDraft2" type="button" class="hidden">최근 작업 복원</button>
-        <button id="tlDemo" type="button">기본 데모 씬</button>
+        <button id="tlDemo" type="button">기본 데모 블록</button>
+          <button id="tlDemo20" type="button" title="20분(1,200초) 행사 데모: 6개 씬 · 이펙트 블록 39개">20분 행사 데모 쇼</button>
         <span id="tlMsg" class="msg" role="status"></span>
       </div>
     </div>
@@ -442,7 +468,7 @@
         <button type="button" id="btnShowOpenDrawer">쇼 열기</button>
         <button type="button" id="btnRestoreDraft3" class="hidden">최근 작업 복원</button>
       </div>
-      <p class="muted small">쇼 저장: 배치도·씬·타임라인을 .lshow 파일로 저장합니다. 작업 내용은 브라우저에 임시 자동저장됩니다.</p>
+      <p class="muted small">쇼 저장: 배치도와 씬 순서·씬별 타임라인을 .lshow 파일로 저장합니다. 작업 내용은 브라우저에 임시 자동저장됩니다.</p>
     </div>
     <button id="btnLeave" type="button" class="ghost">콘솔 나가기</button>
   </div>
