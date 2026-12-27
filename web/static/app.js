@@ -21,7 +21,7 @@
     $("solidPresets").appendChild(b);
   });
 
-  function setBadge(text, cls) { badge.textContent = text; badge.className = "badge " + (cls || ""); }
+  function setBadge(text, cls) { var t = document.getElementById("connText"); if (t) t.textContent = text; else badge.textContent = text; badge.className = "badge " + (cls || ""); }
   function msg(el, t) { $(el).textContent = t || ""; }
   function radio(name) { var el = document.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ""; }
   function setRadio(name, v) { var el = document.querySelector('input[name="' + name + '"][value="' + v + '"]'); if (el) el.checked = true; }
@@ -289,6 +289,21 @@
     });
   }
 
+  function rgba(col) {
+    var r, g, b, m;
+    if (/^#[0-9a-f]{6}$/i.test(col)) { r = parseInt(col.slice(1, 3), 16); g = parseInt(col.slice(3, 5), 16); b = parseInt(col.slice(5, 7), 16); }
+    else if ((m = col.match(/\d+/g))) { r = +m[0]; g = +m[1]; b = +m[2]; }
+    else return null;
+    if (r + g + b < 24) return null;
+    return function (a) { return "rgba(" + r + "," + g + "," + b + "," + a + ")"; };
+  }
+  function glow(el, col) {
+    var lit = !!col && !/^#0{3,6}$/i.test(col) && !/^rgb\(0,\s*0,\s*0\)$/.test(col);
+    var c = rgba(col);
+    var v = lit && c ? "0 0 28px " + c(0.45) + ", inset 0 0 0 1px " + c(0.35) : "";
+    if (el._glow !== v) { el.style.boxShadow = v; el._glow = v; }
+  }
+
   function frame() {
     if (settings && !panel.classList.contains("hidden")) {
       var now = clock.now();
@@ -302,15 +317,18 @@
         L.cells.forEach(function (c, i) {
           var el = simCells[c.id]; if (!el) return;
           el.classList.toggle("pz-sel", c.id === pzSelected);
-          if (!view) { el.style.backgroundColor = "#000"; return; }
+          if (!view) { el.style.backgroundColor = "#000"; el.style.boxShadow = ""; return; }
           var tw = view.effect === "twinkle" || (view.effect === "per_zone" && view.zonePrograms && view.zonePrograms[c.id] && view.zonePrograms[c.id].effect === "twinkle");
           if (tw && virtual) {
             // show several virtual phones per zone with different twinkle phases
             var cols = [];
             for (var k = 0; k < 3; k++) cols.push(CL.colorAt(view, c.id, now, settings, i * 3 + k + 1));
             el.style.background = "linear-gradient(90deg," + cols[0] + " 0 33%," + cols[1] + " 33% 66%," + cols[2] + " 66% 100%)";
+            glow(el, cols[0]);
           } else {
-            el.style.background = CL.colorAt(view, c.id, now, settings, virtual ? i + 1 : 0);
+            var col = CL.colorAt(view, c.id, now, settings, virtual ? i + 1 : 0);
+            el.style.background = col;
+            glow(el, col);
           }
         });
       }
@@ -372,11 +390,23 @@
     }
   });
 
+  var CUE_FX_COLOR = { gradient: "#A855F7", rainbow: "#EC4899", blackout: "#1A1C22", per_zone: "#F97316" };
+  function cueColor(cmd) {
+    cmd = cmd || {};
+    if (cmd.effect === "blackout") return CUE_FX_COLOR.blackout;
+    if (cmd.color && /^#[0-9a-fA-F]{6}$/.test(cmd.color)) return cmd.color;
+    if (cmd.zoneColors) { var k = Object.keys(cmd.zoneColors); if (k.length && /^#[0-9a-fA-F]{6}$/.test(cmd.zoneColors[k[0]])) return cmd.zoneColors[k[0]]; }
+    return CUE_FX_COLOR[cmd.effect] || "#8E95A5";
+  }
+
   function renderCues() {
     var list = $("cueList"); list.textContent = "";
     cues.forEach(function (c, i) {
       var wrap = document.createElement("div"); wrap.className = "cue";
       var b = document.createElement("button");
+      var bar = document.createElement("span"); bar.className = "cue-bar";
+      bar.style.backgroundColor = cueColor(c.command);
+      b.appendChild(bar);
       if (i < 9) { var k = document.createElement("span"); k.className = "key"; k.textContent = String(i + 1); b.appendChild(k); }
       b.appendChild(document.createTextNode(c.name));
       b.title = CL.EFFECT_KO[c.command.effect] || "";
