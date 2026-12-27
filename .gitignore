@@ -5,3 +5,6 @@ browser-check*.cjs
 shot-*.cjs
 edit_*.py
 floorplan-*.json
+*.lshow
+*.lplan
+patch*.sh

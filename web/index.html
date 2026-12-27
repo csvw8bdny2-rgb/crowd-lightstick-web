@@ -62,6 +62,7 @@
       </details>
       <button type="submit" class="primary big">쇼 시작하기</button>
     </form>
+    <button type="button" id="btnRestoreDraft" class="linkish hidden">최근 작업 복원</button>
     <button type="button" id="btnShowRejoin" class="linkish">기존 방 접속</button>
     <form id="rejoinForm" autocomplete="off" class="settings-form rejoin hidden">
       <label class="field">방 코드 <input id="rejoinCode" maxlength="4" autocapitalize="characters" spellcheck="false" placeholder="예: K7PM"></label>
@@ -107,9 +108,9 @@
           <button type="button" data-stage-preset="top">상단 무대</button>
           <button type="button" data-stage-preset="center">중앙 무대</button>
           <button type="button" data-stage-preset="thrust">돌출 T형 무대</button>
-          <button type="button" id="edExport">구획 JSON 내보내기</button>
-          <button type="button" id="edImport">구획 JSON 불러오기</button>
-          <input type="file" id="edFile" accept="application/json,.json" class="hidden">
+          <button type="button" id="edExport">배치도 저장</button>
+          <button type="button" id="edImport">배치도 열기</button>
+          <input type="file" id="edFile" accept=".lplan,.json,application/json" class="hidden">
           <span id="edCount" class="muted small"></span>
         </div>
         <div class="ed-row">
@@ -125,7 +126,7 @@
     </div>
 
     <div class="cue-pad">
-      <div class="cue-pad-head"><span>CUES</span><small class="muted">숫자키 1~9</small></div>
+      <div class="cue-pad-head"><span>CUES · 씬 패드</span><small class="muted">숫자키 1~9</small></div>
       <div class="cue-row">
         <div id="cueList" class="cues"></div>
         <form id="cueForm" class="cue-save" autocomplete="off">
@@ -230,21 +231,23 @@
 <!-- BOTTOM DOCK -->
 <section class="dock collapsed" id="dock">
   <div class="dock-bar">
-    <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">타임라인 · 음악 연동 <span class="chev">▾</span></button>
+    <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬 타임라인 <span class="chev">▾</span></button>
     <button type="button" id="tlPlay" class="mini-play" title="재생">▶</button>
     <span id="tlTime" class="timecode">00:00.0 / 00:30.0</span>
     <div class="seg" id="tlMode">
       <button type="button" data-mode="sim" class="on">시뮬레이션</button>
       <button type="button" data-mode="live">라이브</button>
     </div>
+    <span id="autosaveInfo" class="muted small autosave-info"></span>
+    <button type="button" id="btnRestoreDraft4" class="tb-btn hidden">최근 작업 복원</button>
     <span id="musicInfo" class="muted small dock-music">음원 없음</span>
   </div>
   <div class="dock-body">
     <div class="music-card">
       <div class="row">
         <label class="file-label">음원 파일 첨부 <input type="file" id="audioFile" accept="audio/*"></label>
-        <button id="btnSample" type="button">샘플 테스트 음원 생성</button>
-        <button id="btnAutoCue" type="button" class="primary">자동 연출 생성</button>
+        <button id="btnSample" type="button">샘플 음원</button>
+        <button id="btnAutoCue" type="button" class="primary">음원 분석 · 씬 자동 생성</button>
         <label class="check"><input type="checkbox" id="liveBeat"> 실시간 비트 반응 (최대 3Hz)</label>
       </div>
       <p id="analysisInfo" class="muted small"></p>
@@ -263,17 +266,23 @@
         <div id="tlCues" class="tl-cues"></div>
         <div id="tlHead" class="tl-head"></div>
       </div>
+      <div class="scene-list-wrap">
+        <div class="scene-list-head"><span>씬 (Scene) 목록</span><small class="muted">씬을 클릭하면 타임라인이 해당 시간으로 이동합니다 · 타임라인의 씬 블록은 드래그로 시간 조정</small></div>
+        <div id="sceneList" class="scene-list" aria-label="씬 목록"></div>
+      </div>
       <div class="tl-edit row">
-        <button id="tlAdd" type="button">현재 시점에 큐 추가</button>
-        <label>선택 큐 <select id="tlSel"></select></label>
+        <button id="tlAdd" type="button">현재 시점에 씬 추가</button>
+        <label>선택 씬 <select id="tlSel"></select></label>
         <label>시작(초) <input type="number" id="tlStart" min="0" step="0.1"></label>
         <label>이름 <input type="text" id="tlLabel" maxlength="30"></label>
         <button id="tlApply" type="button">수정</button>
         <button id="tlDup" type="button">복제</button>
         <button id="tlDel" type="button">삭제</button>
-        <button id="tlExport" type="button">프로그램 저장</button>
-        <label class="file-label">프로그램 불러오기 <input type="file" id="tlImport" accept="application/json,.json"></label>
-        <button id="tlDemo" type="button">기본 데모 타임라인</button>
+        <button id="tlExport" type="button">쇼 저장</button>
+        <button id="tlImportBtn" type="button">쇼 열기</button>
+        <input type="file" id="tlImport" accept=".lshow,.json,application/json" class="hidden">
+        <button id="btnRestoreDraft2" type="button" class="hidden">최근 작업 복원</button>
+        <button id="tlDemo" type="button">기본 데모 씬</button>
         <span id="tlMsg" class="msg" role="status"></span>
       </div>
     </div>
@@ -339,6 +348,15 @@
       </fieldset>
       <button type="submit">설정 저장</button>
     </form>
+    <div class="drawer-sec">
+      <h3>쇼 프로젝트 파일</h3>
+      <div class="btn-row">
+        <button type="button" id="btnShowSaveDrawer">쇼 저장</button>
+        <button type="button" id="btnShowOpenDrawer">쇼 열기</button>
+        <button type="button" id="btnRestoreDraft3" class="hidden">최근 작업 복원</button>
+      </div>
+      <p class="muted small">쇼 저장: 배치도·씬·타임라인을 .lshow 파일로 저장합니다. 작업 내용은 브라우저에 임시 자동저장됩니다.</p>
+    </div>
     <button id="btnLeave" type="button" class="ghost">콘솔 나가기</button>
   </div>
 </aside>

@@ -235,12 +235,15 @@
     var err = validateDraft(); if (err) { setMsg(err); return; }
     CLAdmin.sendSettings({ layoutPreset: "custom", floorPlan: clone(draft) });
     dirty = false; setMsg("구획을 적용했습니다. QR·인쇄·관객 화면에 반영됩니다.");
+    if (window.CLTimeline && CLTimeline.markChanged) setTimeout(function () { CLTimeline.markChanged(); }, 800);
     syncInspector();
   });
   $("edExport").addEventListener("click", function () {
-    var blob = new Blob([JSON.stringify({ floorPlan: draft }, null, 2)], { type: "application/json" });
+    var st = CLAdmin.getSettings() || {};
+    var blob = new Blob([JSON.stringify({ format: "crowd-lightstick-plan", version: 1, eventTitle: st.title || "", floorPlan: draft }, null, 2)], { type: "application/octet-stream" });
     var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = "floorplan-" + (CLAdmin.getRoom() || "venue") + ".json";
+    a.href = URL.createObjectURL(blob); var t = String(((CLAdmin.getSettings() || {}).title) || "라이트쇼").replace(/[\\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 60) || "라이트쇼";
+    a.download = t + "-layout.lplan";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   });
@@ -252,8 +255,8 @@
       var fp = j.floorPlan || j.customLayout || j;
       if (!fp || !fp.stage || !Array.isArray(fp.zones)) throw new Error("형식");
       draft = clone(fp); sel = draft.zones[0] ? draft.zones[0].id : "__stage"; dirty = true; render();
-      setMsg("구획 JSON을 불러왔습니다. '구획 적용'을 눌러 반영하세요.");
-    }).catch(function () { setMsg("구획 JSON 파일을 읽을 수 없습니다."); });
+      setMsg("배치도를 불러왔습니다. '구획 적용'을 눌러 반영하세요.");
+    }).catch(function () { setMsg("배치도 파일을 읽을 수 없습니다. .lplan 파일인지 확인하세요."); });
     $("edFile").value = "";
   });
 

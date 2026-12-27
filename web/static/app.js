@@ -147,6 +147,7 @@
     if (key !== simKey) { simKey = key; buildSim(); buildZoneInputs(); }
     buildPz();
     if (prev && prev.layoutPreset !== s.layoutPreset) buildZoneInputs();
+    if (prev && window.CLTimeline && CLTimeline.markChanged) CLTimeline.markChanged();
     if (window.CLEditor) { CLEditor.onSettings(); if (!prev) setTimeout(function () { CLEditor.startIfRequested(); }, 0); }
     var modeTxt = s.layoutMode === "unified" ? "통합 모드 — 전체 동일" : "배치도 모드 — " + ({ zones4: "4구역형", zones6: "6구역형", grid: "그리드형 4×4", thrust: "돌출무대형", custom: "사용자 구획" }[s.layoutPreset] || "");
     $("simMode").textContent = modeTxt;
@@ -300,7 +301,7 @@
   function glow(el, col) {
     var lit = !!col && !/^#0{3,6}$/i.test(col) && !/^rgb\(0,\s*0,\s*0\)$/.test(col);
     var c = rgba(col);
-    var v = lit && c ? "0 0 28px " + c(0.45) + ", inset 0 0 0 1px " + c(0.35) : "";
+    var v = lit && c ? "0 0 14px " + c(0.75) + ", 0 0 40px " + c(0.5) + ", 0 0 70px " + c(0.22) + ", inset 0 0 0 1px " + c(0.6) : "";
     if (el._glow !== v) { el.style.boxShadow = v; el._glow = v; }
   }
 
@@ -453,6 +454,17 @@
     rebuildSim: function () { simKey = ""; if (settings) { buildSim(); } },
     getSettings: function () { return settings; },
     getRoom: function () { return room; },
+    getCues: function () { return cues.slice(); },
+    sendCmd: function (o) { sendCmd(o); },
+    createRoomFor: async function (proj) {
+      var body = { title: (proj && typeof proj.eventTitle === "string" && proj.eventTitle.trim()) ? proj.eventTitle.trim().slice(0, 40) : "라이트쇼 테스트 행사", layoutMode: proj && proj.layoutMode === "unified" ? "unified" : "floorplan", layoutPreset: "zones4", qrStrategy: "single" };
+      try {
+        var r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        var j = await r.json();
+        if (!r.ok) { msg("lobbyMsg", j.error || "방 생성에 실패했습니다."); return; }
+        enter(j.code, j.operatorToken);
+      } catch (e) { msg("lobbyMsg", "서버에 연결할 수 없습니다."); }
+    },
     send: function (cmd) { send(cmd); },
     connected: function () { return ws && ws.readyState === 1; },
     serverNow: function () { return clock.now(); },

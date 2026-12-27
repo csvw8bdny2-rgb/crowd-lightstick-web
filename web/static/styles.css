@@ -293,3 +293,33 @@ body.print-page { background: #fff; color: #111; padding: 20px; }
 .qr-card h2 { margin: 6px 0; }
 .qr-card p { margin: 2px 0; font-size: .85rem; word-break: break-all; }
 @media print { .print-head button, .print-head .muted { display: none; } }
+
+/* ===================== v6: project files, scene list, polish ===================== */
+.hud button { white-space: nowrap; flex: 0 0 auto; }
+.hud > span, .hud .dot { white-space: nowrap; flex: 0 0 auto; }
+.stage-canvas { padding: 10px 14px; }
+.stage-canvas .venue-map { align-items: stretch; }
+.stage-canvas .fp-canvas,
+.stage-canvas .venue-map.editing .fp-canvas { width: 100%; height: 100%; max-width: none; aspect-ratio: auto; margin: 0; }
+.scene-list-wrap { margin-top: 8px; }
+.scene-list-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 5px; font-size: .78rem; color: #C9CEDA; font-weight: 600; }
+.scene-list-head small { font-weight: 400; }
+.scene-list { display: flex; gap: 6px; overflow-x: auto; padding: 2px 1px 4px; }
+.scene-btn { position: relative; flex: 0 0 auto; display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; text-align: left; padding: 6px 10px 6px 12px; min-width: 118px; border-radius: 9px; background: #14161C; overflow: hidden; }
+.scene-btn .scene-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+.scene-btn .scene-no { font-size: .66rem; color: var(--muted); }
+.scene-btn .scene-time { font-size: .7rem; color: #C9CEDA; font-variant-numeric: tabular-nums; justify-self: end; }
+.scene-btn .scene-label { grid-column: 1 / -1; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.scene-btn.active { box-shadow: inset 0 0 0 1px #ffffff66; }
+.scene-btn.sel { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.75), 0 0 16px rgba(255,255,255,.18); }
+.tl-cue { cursor: grab; touch-action: none; }
+.tl-cue.dragging { cursor: grabbing; opacity: .85; z-index: 3; }
+.tl-cue.sel { outline: 2px solid #fff; outline-offset: -1px; box-shadow: 0 0 12px #ffffff55; z-index: 2; }
+.cue.scene-linked > button:first-child::after { content: "씬"; position: absolute; right: 6px; bottom: 4px; font-size: .6rem; color: #C9CEDA; background: #0006; border-radius: 4px; padding: 0 4px; }
+.cue.scene-sel > button:first-child { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.7), 0 6px 20px #0007; }
+.autosave-info { margin-left: auto; font-variant-numeric: tabular-nums; }
+.autosave-info + .dock-music { margin-left: 0; }
+#btnRestoreDraft2, #btnRestoreDraft3 { border-color: rgba(255,255,255,.4); }
+
+.hud { flex-wrap: nowrap; width: max-content; }
+.hud:has(.hud-map:not(.hidden)) { flex-wrap: wrap; width: auto; }

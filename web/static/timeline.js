@@ -73,6 +73,8 @@
 
   var COLORS = { solid: "#6b7280", gradient: "#a855f7", pulse: "#f59e0b", strobe: "#ef4444", zones: "#10b981", wave: "#3b82f6", ripple: "#06b6d4", rainbow: "#ec4899", twinkle: "#6366f1", blackout: "#111827", per_zone: "#f97316" };
 
+  function mmss(t) { var m = Math.floor(t / 60), ss = Math.floor(t % 60); return (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss; }
+
   function renderCues() {
     sortCues();
     var box = $("tlCues"); box.textContent = "";
@@ -80,21 +82,55 @@
       var end = i + 1 < tl.cues.length ? tl.cues[i + 1].start : tl.duration;
       var el = document.createElement("div");
       el.className = "tl-cue" + (i === tl.sel ? " sel" : "") + (i === tl.activeIdx ? " active" : "");
+      el.dataset.idx = String(i);
       el.style.left = (Math.min(c.start, tl.duration) / tl.duration * 100) + "%";
       el.style.width = Math.max(0.5, (Math.max(0, end - c.start)) / tl.duration * 100) + "%";
       el.style.backgroundColor = COLORS[(c.command || {}).effect] || "#555";
-      var m = Math.floor(c.start / 60), ss = Math.floor(c.start % 60);
-      el.textContent = (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss + " " + c.label;
-      el.title = fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "");
-      el.addEventListener("click", function (e) { e.stopPropagation(); selectCue(i); });
+      el.textContent = mmss(c.start) + " " + c.label;
+      el.title = "씬 " + (i + 1) + " · " + fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "") + " (드래그로 시간 이동)";
+      attachDrag(el, c);
       box.appendChild(el);
     });
     var sel = $("tlSel"); sel.textContent = "";
     tl.cues.forEach(function (c, i) {
-      var o = document.createElement("option"); o.value = String(i); o.textContent = fmt(c.start) + " " + c.label;
+      var o = document.createElement("option"); o.value = String(i); o.textContent = "씬 " + (i + 1) + " · " + fmt(c.start) + " " + c.label;
       sel.appendChild(o);
     });
     if (tl.sel >= 0 && tl.sel < tl.cues.length) sel.value = String(tl.sel);
+    renderSceneList();
+    markCuePads();
+  }
+
+  function renderSceneList() {
+    var list = $("sceneList"); if (!list) return;
+    list.textContent = "";
+    if (!tl.cues.length) { var e = document.createElement("span"); e.className = "muted small"; e.textContent = "씬이 없습니다. 음원을 첨부하고 '음원 분석 · 씬 자동 생성'을 눌러 보세요."; list.appendChild(e); return; }
+    tl.cues.forEach(function (c, i) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "scene-btn" + (i === tl.sel ? " sel" : "") + (i === tl.activeIdx ? " active" : "");
+      b.dataset.idx = String(i);
+      var bar = document.createElement("span"); bar.className = "scene-bar"; bar.style.backgroundColor = COLORS[(c.command || {}).effect] || "#555";
+      var n = document.createElement("span"); n.className = "scene-no"; n.textContent = "씬 " + (i + 1);
+      var t = document.createElement("span"); t.className = "scene-time"; t.textContent = fmt(c.start);
+      var l = document.createElement("span"); l.className = "scene-label"; l.textContent = c.label;
+      b.appendChild(bar); b.appendChild(n); b.appendChild(t); b.appendChild(l);
+      b.title = fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "");
+      b.addEventListener("click", function () { jumpToScene(tl.cues.indexOf(c)); });
+      list.appendChild(b);
+    });
+  }
+
+  function markCuePads() {
+    var pads = document.querySelectorAll("#cueList .cue");
+    pads.forEach(function (w) {
+      var b = w.querySelector("button"); if (!b) return;
+      var name = (b.textContent || "").replace(/^\d/, "").trim();
+      var hit = -1;
+      for (var i = 0; i < tl.cues.length; i++) if (tl.cues[i].label === name) { hit = i; break; }
+      w.classList.toggle("scene-linked", hit >= 0);
+      w.classList.toggle("scene-sel", hit >= 0 && hit === tl.sel);
+    });
   }
 
   function selectCue(i) {
@@ -102,6 +138,69 @@
     var c = tl.cues[i];
     if (c) { $("tlStart").value = c.start; $("tlLabel").value = c.label; }
     renderCues();
+  }
+
+  function jumpToScene(i) {
+    sortCues();
+    var c = tl.cues[i];
+    if (!c) return;
+    tl.sel = i;
+    tl.pos = Math.max(0, Math.min(tl.duration, c.start));
+    if (tl.playing) { tl.lastTick = performance.now(); startAudio(tl.pos); }
+    $("tlStart").value = c.start; $("tlLabel").value = c.label;
+    tl.activeIdx = i;
+    var st = stateFromCue(c, tl.pos);
+    if (tl.mode === "sim") {
+      CLAdmin.setSimOverride(st, 0);
+    } else {
+      CLAdmin.setSimOverride(null);
+      CLAdmin.send(c.command);
+    }
+    renderCues();
+    renderHead();
+    tlMsg("씬 " + (i + 1) + " · " + c.label + " (" + fmt(c.start) + ")로 이동했습니다.");
+  }
+
+  function attachDrag(el, c) {
+    var down = null;
+    el.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      down = { x: e.clientX, start: c.start, moved: false, w: $("tlTrack").getBoundingClientRect().width || 1 };
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    el.addEventListener("pointermove", function (e) {
+      if (!down) return;
+      var dx = e.clientX - down.x;
+      if (!down.moved && Math.abs(dx) < 4) return;
+      down.moved = true;
+      el.classList.add("dragging");
+      var t = down.start + dx / down.w * tl.duration;
+      t = Math.max(0, Math.min(tl.duration, Math.round(t * 10) / 10));
+      c.start = t;
+      el.style.left = (t / tl.duration * 100) + "%";
+      el.textContent = mmss(t) + " " + c.label;
+    });
+    function up(e) {
+      if (!down) return;
+      var moved = down.moved; down = null;
+      el.classList.remove("dragging");
+      if (moved) {
+        sortCues();
+        var i = tl.cues.indexOf(c);
+        tl.sel = i;
+        $("tlStart").value = c.start; $("tlLabel").value = c.label;
+        tl.activeIdx = -2;
+        renderCues();
+        markChanged();
+        tlMsg("'" + c.label + "' 씬을 " + fmt(c.start) + "로 옮겼습니다.");
+      } else {
+        jumpToScene(tl.cues.indexOf(c));
+      }
+    }
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", function () { down = null; el.classList.remove("dragging"); });
+    el.addEventListener("click", function (e) { e.stopPropagation(); });
   }
 
   function renderHead() {
@@ -315,7 +414,7 @@
     tl.sel = -1; tl.activeIdx = -1;
     $("analysisInfo").textContent = "분석 결과: 추정 BPM " + res.bpm + " · 구간 " + res.sections.map(function (s) { return SEC_KO[s.kind] + " " + fmt(s.start) + "~" + fmt(s.end); }).join(" / ");
     renderCues(); drawWave();
-    tlMsg("자동 연출 " + tl.cues.length + "개를 생성했습니다.");
+    tlMsg("음원 분석 완료 · 씬 " + tl.cues.length + "개를 자동 생성했습니다. 씬을 클릭하면 해당 시간으로 이동합니다."); markChanged();
   });
 
   // ---------------- audio transport ----------------
@@ -392,7 +491,7 @@
     var d = parseFloat($("tlDuration").value);
     if (!(d >= 5 && d <= 3600)) { $("tlDuration").value = tl.duration; return; }
     tl.duration = d; tl.pos = Math.min(tl.pos, d);
-    renderRuler(); renderCues(); renderHead(); drawWave();
+    renderRuler(); renderCues(); renderHead(); drawWave(); markChanged();
   });
   document.querySelectorAll("#tlMode button").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -420,63 +519,187 @@
     tl.cues.push({ id: uid(), start: Math.round(tl.pos * 10) / 10, label: label, command: JSON.parse(JSON.stringify(cmd)) });
     sortCues();
     renderCues();
-    tlMsg("현재 연출을 " + fmt(tl.pos) + "에 추가했습니다.");
+    tlMsg("현재 연출을 " + fmt(tl.pos) + "에 씬으로 추가했습니다."); markChanged();
   });
   $("tlSel").addEventListener("change", function () { selectCue(parseInt($("tlSel").value, 10)); });
   $("tlApply").addEventListener("click", function () {
-    var c = tl.cues[tl.sel]; if (!c) { tlMsg("수정할 큐를 선택하세요."); return; }
+    var c = tl.cues[tl.sel]; if (!c) { tlMsg("수정할 씬을 선택하세요."); return; }
     var st = parseFloat($("tlStart").value);
     if (!(st >= 0 && st <= tl.duration)) { tlMsg("시작 시간은 0~길이 범위여야 합니다."); return; }
     var label = $("tlLabel").value.trim();
     if (!label || label.length > 30) { tlMsg("큐 이름은 1~30자여야 합니다."); return; }
     c.start = Math.round(st * 10) / 10; c.label = label;
-    renderCues();
+    renderCues(); markChanged();
   });
   $("tlDup").addEventListener("click", function () {
-    var c = tl.cues[tl.sel]; if (!c) { tlMsg("복제할 큐를 선택하세요."); return; }
+    var c = tl.cues[tl.sel]; if (!c) { tlMsg("복제할 씬을 선택하세요."); return; }
     tl.cues.push({ id: uid(), start: Math.min(tl.duration, c.start + 1), label: c.label + " 복사", command: JSON.parse(JSON.stringify(c.command)) });
-    renderCues();
+    renderCues(); markChanged();
   });
   $("tlDel").addEventListener("click", function () {
-    if (tl.sel < 0 || !tl.cues[tl.sel]) { tlMsg("삭제할 큐를 선택하세요."); return; }
+    if (tl.sel < 0 || !tl.cues[tl.sel]) { tlMsg("삭제할 씬을 선택하세요."); return; }
     tl.cues.splice(tl.sel, 1); tl.sel = -1; tl.activeIdx = -2;
-    renderCues();
+    renderCues(); markChanged();
   });
 
-  // export / import via download Blob (download does not need CSP fetch)
-  $("tlExport").addEventListener("click", function () {
-    var data = JSON.stringify({ format: "crowd-lightstick-timeline", version: 1, duration: tl.duration, cues: tl.cues }, null, 2);
-    var blob = new Blob([data], { type: "application/json" });
+  // ---------------- project files (.lshow) + auto-save ----------------
+  var AUTOSAVE_KEY = "cl_show_autosave_v1";
+  var autosaveReady = false, autosaveTimer = null, pendingProject = null;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function safeName(t) {
+    t = String(t || "").replace(/[\\\/:*?"<>|\x00-\x1f]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
+    return t || "라이트쇼";
+  }
+  function download(name, obj) {
+    var blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/octet-stream" });
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
-    a.href = url; a.download = "lightshow-timeline-" + (CLAdmin.getRoom() || "show") + ".json";
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  });
-  $("tlImport").addEventListener("change", function () {
-    var f = $("tlImport").files && $("tlImport").files[0];
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+  function currentPlanForSave() {
+    var st = settings();
+    if (st.floorPlan && st.floorPlan.zones && st.floorPlan.zones.length) return clone(st.floorPlan);
+    if (window.CLEditorPresets && st.layoutPreset && st.layoutPreset !== "custom") { try { return CLEditorPresets.get(st.layoutPreset); } catch (e) {} }
+    return null;
+  }
+  function buildProject() {
+    var st = settings();
+    return {
+      format: "crowd-lightstick-show",
+      version: 1,
+      savedAt: new Date().toISOString(),
+      eventTitle: st.title || "",
+      layoutMode: st.layoutMode || "floorplan",
+      layoutPreset: st.layoutPreset || "zones4",
+      floorPlan: currentPlanForSave(),
+      cues: (CLAdmin.getCues ? CLAdmin.getCues() : []).map(function (c) { return { name: c.name, command: c.command, builtin: !!c.builtin }; }),
+      timelineDuration: tl.duration,
+      timelineScenes: tl.cues.map(function (c) { return { id: c.id, start: c.start, startSec: c.start, label: c.label, command: clone(c.command || {}) }; }),
+      audioMeta: { name: audio.name || "", bpm: audio.bpm || 0, duration: audio.buffer ? Math.round(audio.buffer.duration * 10) / 10 : 0 }
+    };
+  }
+  function saveShow() {
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    var proj = buildProject();
+    download(safeName(proj.eventTitle) + ".lshow", proj);
+    tlMsg("쇼 파일 '" + safeName(proj.eventTitle) + ".lshow'을 저장했습니다.");
+  }
+  function parseScenes(arr) {
+    if (!Array.isArray(arr) || arr.length > 500) throw new Error("scenes");
+    return arr.map(function (c) {
+      var start = Number(c.startSec !== undefined ? c.startSec : c.start);
+      if (!isFinite(start) || start < 0 || !c.command || typeof c.command.effect !== "string") throw new Error("scene");
+      return { id: uid(), start: Math.round(start * 10) / 10, label: String(c.label || CL.EFFECT_KO[c.command.effect] || "씬").slice(0, 30), command: c.command };
+    });
+  }
+  function applyProject(j, sourceLabel) {
+    var scenes = parseScenes(j.timelineScenes || j.cues);
+    var d = Number(j.timelineDuration !== undefined ? j.timelineDuration : j.duration);
+    if (isFinite(d) && d >= 1 && d <= 3600) { tl.duration = Math.max(d, 1); $("tlDuration").value = tl.duration; }
+    tl.cues = scenes; tl.sel = -1; tl.activeIdx = -1; tl.pos = 0;
+    if (tl.playing) { tl.playing = false; stopAudio(); }
+    // floor plan
+    var planNote = "";
+    if (j.floorPlan && j.floorPlan.stage && Array.isArray(j.floorPlan.zones) && j.floorPlan.zones.length) {
+      var st = settings();
+      var same = st.layoutPreset === "custom" && JSON.stringify(st.floorPlan || null) === JSON.stringify(j.floorPlan);
+      if (!same) CLAdmin.sendSettings({ layoutMode: j.layoutMode === "unified" ? "unified" : "floorplan", layoutPreset: "custom", floorPlan: j.floorPlan });
+      planNote = " · 배치도 복원";
+    } else if (j.layoutPreset && j.layoutPreset !== "custom") {
+      CLAdmin.sendSettings({ layoutMode: j.layoutMode === "unified" ? "unified" : "floorplan", layoutPreset: j.layoutPreset });
+      planNote = " · 배치도 복원";
+    }
+    if (j.eventTitle && typeof j.eventTitle === "string" && j.eventTitle !== settings().title) CLAdmin.sendSettings({ title: j.eventTitle.slice(0, 40) });
+    // cue pads (custom pads only, skip duplicates)
+    if (Array.isArray(j.cues) && j.timelineScenes) {
+      var have = {};
+      (CLAdmin.getCues ? CLAdmin.getCues() : []).forEach(function (c) { have[c.name] = true; });
+      j.cues.forEach(function (c) {
+        if (c && !c.builtin && typeof c.name === "string" && c.name && !have[c.name] && c.command) { CLAdmin.sendCmd({ type: "cue_save", name: c.name.slice(0, 30), command: c.command }); have[c.name] = true; }
+      });
+    }
+    renderRuler(); renderCues(); renderHead(); drawWave();
+    if (scenes.length) jumpToScene(0); else if (tl.mode === "sim") CLAdmin.setSimOverride(null);
+    var note = (sourceLabel || "쇼 파일") + "을 열었습니다 · 씬 " + scenes.length + "개" + planNote;
+    if (j.audioMeta && j.audioMeta.name && !audio.buffer) note += " · 이전에 연결한 음원: '" + String(j.audioMeta.name).slice(0, 60) + "' — 필요하면 음원 파일을 다시 첨부하세요";
+    tlMsg(note);
+    autosaveReady = true; markChanged();
+  }
+  function openShowFile(f) {
     if (!f) return;
-    if (f.size > 512 * 1024) { tlMsg("파일이 너무 큽니다."); return; }
+    if (f.size > 1024 * 1024) { tlMsg("파일이 너무 큽니다."); return; }
     f.text().then(function (txt) {
       var j = JSON.parse(txt);
-      if (!j || !Array.isArray(j.cues) || j.cues.length > 500) throw new Error("format");
-      var cues = j.cues.map(function (c) {
-        var start = Number(c.start);
-        if (!isFinite(start) || start < 0 || !c.command || typeof c.command.effect !== "string") throw new Error("cue");
-        return { id: uid(), start: start, label: String(c.label || CL.EFFECT_KO[c.command.effect] || "큐").slice(0, 30), command: c.command };
-      });
-      var d = Number(j.duration);
-      if (isFinite(d) && d >= 5 && d <= 3600) { tl.duration = d; $("tlDuration").value = d; }
-      tl.cues = cues; tl.sel = -1; tl.activeIdx = -2;
-      renderRuler(); renderCues();
-      tlMsg("프로그램 " + cues.length + "개 큐를 불러왔습니다.");
-    }).catch(function () { tlMsg("타임라인 파일 형식이 올바르지 않습니다."); });
+      if (!j || typeof j !== "object") throw new Error("format");
+      if (j.format && j.format !== "crowd-lightstick-show" && j.format !== "crowd-lightstick-timeline") throw new Error("format");
+      if (!CLAdmin.getRoom() || !CLAdmin.getSettings()) { pendingProject = { j: j, label: "쇼 파일" }; tlMsg("쇼를 시작한 뒤 불러옵니다."); return; }
+      applyProject(j, "쇼 파일");
+    }).catch(function () { tlMsg("쇼 파일을 읽을 수 없습니다. .lshow 파일인지 확인하세요."); });
+  }
+  $("tlExport").addEventListener("click", saveShow);
+  if ($("btnShowSaveDrawer")) $("btnShowSaveDrawer").addEventListener("click", saveShow);
+  $("tlImportBtn").addEventListener("click", function () { $("tlImport").click(); });
+  if ($("btnShowOpenDrawer")) $("btnShowOpenDrawer").addEventListener("click", function () { $("tlImport").click(); });
+  $("tlImport").addEventListener("change", function () {
+    openShowFile($("tlImport").files && $("tlImport").files[0]);
     $("tlImport").value = "";
   });
+
+  // auto-save to localStorage
+  function readDraft() {
+    try { var t = localStorage.getItem(AUTOSAVE_KEY); if (!t) return null; var j = JSON.parse(t); return j && Array.isArray(j.timelineScenes) ? j : null; } catch (e) { return null; }
+  }
+  function refreshRestoreButtons() {
+    var has = !!readDraft();
+    ["btnRestoreDraft", "btnRestoreDraft2", "btnRestoreDraft3", "btnRestoreDraft4"].forEach(function (id) { var b = $(id); if (b) b.classList.toggle("hidden", !has); });
+  }
+  function markChanged() {
+    if (!autosaveReady || !window.CLAdmin || !CLAdmin.getRoom() || !CLAdmin.getSettings()) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(function () {
+      try {
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(buildProject()));
+        var d = new Date();
+        $("autosaveInfo").textContent = "임시 자동저장 " + (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+        refreshRestoreButtons();
+      } catch (e) {}
+    }, 600);
+  }
+  function restoreDraft(createIfNeeded) {
+    var j = readDraft();
+    if (!j) { tlMsg("복원할 임시 저장 작업이 없습니다."); refreshRestoreButtons(); return; }
+    if (CLAdmin.getRoom() && CLAdmin.getSettings() && !$("panel").classList.contains("hidden")) {
+      $("dock").classList.remove("collapsed");
+      applyProject(j, "최근 작업");
+      return;
+    }
+    if (createIfNeeded && CLAdmin.createRoomFor) {
+      pendingProject = { j: j, label: "최근 작업" };
+      CLAdmin.createRoomFor(j);
+    }
+  }
+  ["btnRestoreDraft2", "btnRestoreDraft3", "btnRestoreDraft4"].forEach(function (id) { var b = $(id); if (b) b.addEventListener("click", function () { restoreDraft(false); }); });
+  if ($("btnRestoreDraft")) $("btnRestoreDraft").addEventListener("click", function () { restoreDraft(true); });
+  refreshRestoreButtons();
+
+  // cue pads: if a pad corresponds to a timeline scene (same name), jump the timeline to it
+  $("cueList").addEventListener("click", function (e) {
+    if (e.target.closest(".del")) return;
+    var w = e.target.closest(".cue"); if (!w) return;
+    var b = w.querySelector("button"); if (!b) return;
+    var name = (b.textContent || "").replace(/^\d/, "").trim();
+    for (var i = 0; i < tl.cues.length; i++) if (tl.cues[i].label === name) { jumpToScene(i); break; }
+  });
+  // cue pads re-render -> re-mark
+  new MutationObserver(function () { markCuePads(); }).observe($("cueList"), { childList: true });
+
   $("tlDemo").addEventListener("click", function () {
     tl.duration = 30; $("tlDuration").value = 30;
     tl.cues = demoTimeline(); tl.sel = -1;
-    renderRuler(); renderCues(); drawWave();
+    renderRuler(); renderCues(); drawWave(); markChanged();
   });
 
   // ---------------- live beat reaction (AnalyserNode, throttled <= 3Hz) ----------------
@@ -530,6 +753,13 @@
         tl.cues = demoTimeline(); tl.pos = 0; tl.playing = false; tl.activeIdx = -1; tl.sel = -1;
         CLAdmin.setSimOverride(null);
         renderRuler(); renderCues(); renderHead(); drawWave();
+        if (pendingProject) {
+          var pp = pendingProject; pendingProject = null;
+          try { applyProject(pp.j, pp.label); } catch (e) { tlMsg("쇼 파일을 적용하지 못했습니다."); }
+        } else {
+          autosaveReady = true;
+        }
+        refreshRestoreButtons();
       }
     }
     requestAnimationFrame(tick);
@@ -539,6 +769,14 @@
 
   window.CLTimeline = {
     onLiveState: function () {},
-    debug: function () { return { pos: tl.pos, playing: tl.playing, cues: tl.cues.length, mode: tl.mode, duration: tl.duration, peaks: audio.peaks ? audio.peaks.length : 0, sections: audio.sections }; }
+    jumpToScene: jumpToScene,
+    markChanged: markChanged,
+    buildProject: buildProject,
+    debug: function () {
+      return { pos: tl.pos, playing: tl.playing, cues: tl.cues.length, mode: tl.mode, duration: tl.duration, sel: tl.sel, activeIdx: tl.activeIdx,
+        scenes: tl.cues.map(function (c) { return { start: c.start, label: c.label, effect: (c.command || {}).effect }; }),
+        headLeft: $("tlHead").style.left, time: $("tlTime").textContent,
+        peaks: audio.peaks ? audio.peaks.length : 0, sections: audio.sections };
+    }
   };
 })();
