@@ -11,6 +11,7 @@
 <script src="/static/timeline.js" defer></script>
 <script src="/static/editor.js" defer></script>
 <script src="/static/ui.js" defer></script>
+<script src="/static/workspace.js" defer></script>
 </head>
 <body class="console lk">
 <header class="topbar">
@@ -22,6 +23,15 @@
     <span id="eventTitleTop" class="event-title"></span>
   </div>
   <div class="tb-right" id="tbActions">
+    <div class="ws-tools" id="wsTools" role="group" aria-label="창 관리">
+      <button type="button" id="btnToggleInspector" class="ws-pill on" aria-pressed="true" title="인스펙터 패널 열기/닫기">◧ 인스펙터</button>
+      <button type="button" id="btnToggleTimeline" class="ws-pill" aria-pressed="false" title="타임라인 열기/접기">▤ 타임라인</button>
+      <div class="seg ws-presets" id="wsPresets" role="group" aria-label="작업 공간 프리셋">
+        <button type="button" data-ws="default" class="on" title="무대 + 인스펙터 + 타임라인 균형 배치">기본</button>
+        <button type="button" data-ws="timeline" title="타임라인을 크게 펼쳐 음악 큐 편집에 집중">타임라인 집중</button>
+        <button type="button" data-ws="live" title="무대와 큐 패드를 최대화하고 타임라인은 슬림 바로">라이브 공연</button>
+      </div>
+    </div>
     <button type="button" id="btnRoomDrawer" class="tb-btn">QR · 방 설정</button>
     <button type="button" id="btnEditToggle" class="tb-btn edit-toggle">구획 편집</button>
     <button type="button" id="btnOpenAudience" class="tb-btn">관객 창</button>
@@ -137,6 +147,7 @@
     </div>
   </section>
 
+  <div id="splitV" class="split-v" role="separator" aria-orientation="vertical" title="좌우로 드래그하여 인스펙터 너비 조절 · 더블클릭하면 기본 너비"></div>
   <!-- INSPECTOR -->
   <aside class="inspector" id="inspector" data-fx="solid">
     <div class="insp-head"><span>EFFECT</span><small class="muted" id="fxName">단색</small></div>
@@ -229,8 +240,8 @@
 </div>
 
 <!-- BOTTOM DOCK -->
+<div id="dockResize" class="dock-resize split-h" role="separator" aria-orientation="horizontal" title="위아래로 드래그하여 타임라인 높이 조절 · 더블클릭하면 기본 높이"></div>
 <section class="dock collapsed" id="dock">
-  <div id="dockResize" class="dock-resize" role="separator" aria-orientation="horizontal" title="위아래로 드래그하여 타임라인 높이 조절 · 더블클릭하면 기본 높이"></div>
   <div class="dock-bar">
     <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬 타임라인 <span class="chev">▾</span></button>
     <div class="transport-cluster compact" role="group" aria-label="타임라인 재생 제어">
@@ -281,6 +292,38 @@
           <button type="button" id="tlZoomIn" title="타임라인 확대 (Ctrl/⌘ + 휠)">+</button>
         </div>
       </div>
+      <div class="fcp-bar" role="toolbar" aria-label="타임라인 관리">
+        <button type="button" id="tlUndo" title="실행취소 (Ctrl/⌘+Z)" disabled>↶ 실행취소</button>
+        <button type="button" id="tlRedo" title="다시실행 (Ctrl/⌘+Shift+Z)" disabled>↷ 다시실행</button>
+        <span class="fcp-sep"></span>
+        <button type="button" id="tlSnapToggle" class="on" aria-pressed="true" title="스냅 켜기/끄기 (N) · 눈금선과 이웃 씬 경계에 맞춤">스냅</button>
+        <button type="button" id="tlSkimToggle" class="on" aria-pressed="true" title="스키머 켜기/끄기 (S) · 마우스 위치의 시간 미리보기">스키머</button>
+        <span class="fcp-sep"></span>
+        <button type="button" id="tlSplit" title="재생 헤드 위치에서 씬을 둘로 분할 (B)">✂ 분할</button>
+        <button type="button" id="tlDupBar" title="선택한 씬 복제">복제</button>
+        <button type="button" id="tlDelBar" title="선택한 씬 삭제 (Delete)">삭제</button>
+        <button type="button" id="tlMarker" title="재생 헤드 위치에 마커 추가 (M) · 마커 클릭 시 이동, 우클릭 또는 × 로 삭제">◆ 마커</button>
+        <span class="fcp-sep"></span>
+        <button type="button" id="tlFit" title="전체 보기 (Shift+Z) · 확대 1x로 되돌리고 처음으로 스크롤">전체 보기</button>
+        <button type="button" id="tlHelp" class="fcp-help" aria-expanded="false" title="단축키 안내">?</button>
+        <span id="fcpInfo" class="muted small fcp-info"></span>
+      </div>
+      <div id="shortcutPop" class="shortcut-pop hidden" role="dialog" aria-label="단축키 안내">
+        <div class="shortcut-head"><b>타임라인 단축키</b><button type="button" id="shortcutClose" title="닫기">×</button></div>
+        <dl class="shortcut-list">
+          <dt><kbd>P</kbd></dt><dd>재생 / 일시정지</dd>
+          <dt><kbd>Space</kbd></dt><dd>비상 암전</dd>
+          <dt><kbd>N</kbd></dt><dd>스냅 켜기/끄기</dd>
+          <dt><kbd>B</kbd></dt><dd>재생 헤드에서 씬 분할</dd>
+          <dt><kbd>M</kbd></dt><dd>마커 추가</dd>
+          <dt><kbd>S</kbd></dt><dd>스키머 켜기/끄기</dd>
+          <dt><kbd>Shift</kbd>+<kbd>Z</kbd></dt><dd>전체 보기</dd>
+          <dt><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd></dt><dd>실행취소</dd>
+          <dt><kbd>⌘/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></dt><dd>다시실행</dd>
+          <dt><kbd>Delete</kbd></dt><dd>선택한 씬 삭제</dd>
+        </dl>
+        <p class="muted small">입력 칸에 타이핑 중일 때는 단축키가 동작하지 않습니다.</p>
+      </div>
       <div class="fx-insert" role="group" aria-label="빠른 이펙트 추가">
         <span class="fx-insert-label">빠른 이펙트 추가</span>
         <button type="button" id="tlAddCurrent" class="primary" title="오른쪽 이펙트 설정의 현재 상태를 재생 헤드 위치에 씬으로 추가">+ 현재 설정 추가</button>
@@ -304,6 +347,8 @@
         <canvas id="waveCanvas" class="wave-canvas" height="56"></canvas>
         <div id="tlRuler" class="tl-ruler"></div>
         <div id="tlCues" class="tl-cues"></div>
+        <div id="tlMarkers" class="tl-markers"></div>
+        <div id="tlSkim" class="tl-skim hidden"><span id="tlSkimLabel" class="tl-skim-label"></span></div>
         <div id="tlHead" class="tl-head"></div>
       </div>
       </div>

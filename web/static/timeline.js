@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var tl = { cues: [], duration: 30, pos: 0, playing: false, speed: 1, loop: false, mode: "sim", lastTick: 0, activeIdx: -1, sel: -1, snap: 1, zoom: 1 };
+  var tl = { markers: [], snapOn: true, skimmer: true, cues: [], duration: 30, pos: 0, playing: false, speed: 1, loop: false, mode: "sim", lastTick: 0, activeIdx: -1, sel: -1, snap: 1, zoom: 1 };
   var audio = { ctx: null, buffer: null, source: null, analyser: null, startedAt: 0, offset: 0, name: "", peaks: null, sections: null, bpm: 0 };
   var liveBeatLast = 0, liveBeatOn = false, beatArmed = true, bassAvg = 0;
   var lastRoom = null;
@@ -59,7 +59,17 @@
 
   // ---------------- rendering ----------------
   // snap helpers: tl.snap is the grid interval in seconds (0.1 = free)
-  function snapT(t, free) {
+  function snapT(t, free, exceptCue) {
+    if (!tl.snapOn && !free) free = true;
+    if (!free && tl.snapOn !== false) {
+      // magnetic snap to neighbouring scene boundaries (within ~8px)
+      var tol = 8 / trackWidth() * tl.duration, best = null;
+      tl.cues.forEach(function (c) {
+        if (c === exceptCue) return;
+        if (Math.abs(c.start - t) <= tol && (best === null || Math.abs(c.start - t) < Math.abs(best - t))) best = c.start;
+      });
+      if (best !== null) return Math.max(0, Math.min(tl.duration, Math.round(best * 10) / 10));
+    }
     var g = free ? 0.1 : (tl.snap || 0.1);
     t = Math.round(t / g) * g;
     t = Math.round(t * 10) / 10;
@@ -139,6 +149,8 @@
       el.style.backgroundColor = COLORS[(c.command || {}).effect] || "#555";
       el.textContent = mmss(c.start) + " " + c.label;
       if (c.id === freshId) el.classList.add("fresh");
+      var trimH = document.createElement("span"); trimH.className = "tl-trim"; trimH.title = "왼쪽 가장자리를 드래그하여 시작 시간 조절";
+      el.appendChild(trimH);
       el.title = "씬 " + (i + 1) + " · " + fmt(c.start) + " " + c.label + " · " + (CL.EFFECT_KO[(c.command || {}).effect] || "") + " (드래그로 시간 이동)";
       attachDrag(el, c);
       box.appendChild(el);
@@ -219,7 +231,9 @@
     el.addEventListener("pointerdown", function (e) {
       if (e.button !== 0) return;
       e.stopPropagation();
-      down = { x: e.clientX, start: c.start, moved: false, w: trackWidth() };
+      var trim = !!(e.target && e.target.classList && e.target.classList.contains("tl-trim"));
+      down = { x: e.clientX, start: c.start, moved: false, w: trackWidth(), trim: trim };
+      if (trim) el.classList.add("trimming");
       try { el.setPointerCapture(e.pointerId); } catch (err) {}
     });
     el.addEventListener("pointermove", function (e) {
@@ -229,7 +243,7 @@
       down.moved = true;
       el.classList.add("dragging");
       showDragTip(c.start);
-      var t = snapT(down.start + dx / down.w * tl.duration, e.shiftKey);
+      var t = snapT(down.start + dx / down.w * tl.duration, e.shiftKey, c);
       c.start = t;
       el.style.left = (t / tl.duration * 100) + "%";
       el.textContent = mmss(t) + " " + c.label;
@@ -238,8 +252,9 @@
     });
     function up(e) {
       if (!down) return;
-      var moved = down.moved; down = null;
+      var moved = down.moved, wasTrim = down.trim; down = null;
       el.classList.remove("dragging");
+      el.classList.remove("trimming");
       hideDragTip();
       hideSnapGuide();
       if (moved) lastDragEnd = performance.now();
@@ -251,7 +266,7 @@
         tl.activeIdx = -2;
         renderCues();
         markChanged();
-        tlMsg("'" + c.label + "' 씬을 " + fmt(c.start) + "로 옮겼습니다.");
+        tlMsg("'" + c.label + "' 씬" + (wasTrim ? "의 시작을 " : "을 ") + fmt(c.start) + "로 옮겼습니다.");
       } else {
         jumpToScene(tl.cues.indexOf(c));
       }
@@ -708,7 +723,7 @@
 
   // dock height resize handle (drag top border up/down)
   (function () {
-    var h = $("dockResize"), dock = $("dock");
+    var h = null, dock = $("dock"); // v9: dock height handled by workspace.js splitter
     if (!h || !dock) return;
     var KEY = "cl_tl_track_h";
     function setH(px) {
@@ -900,6 +915,7 @@
       floorPlan: currentPlanForSave(),
       cues: (CLAdmin.getCues ? CLAdmin.getCues() : []).map(function (c) { return { name: c.name, command: c.command, builtin: !!c.builtin }; }),
       timelineDuration: tl.duration,
+      markers: tl.markers.map(function (m) { return { t: m.t, timeSec: m.t }; }),
       timelineScenes: tl.cues.map(function (c) { return { id: c.id, start: c.start, startSec: c.start, label: c.label, command: clone(c.command || {}) }; }),
       audioMeta: { name: audio.name || "", bpm: audio.bpm || 0, duration: audio.buffer ? Math.round(audio.buffer.duration * 10) / 10 : 0 }
     };
@@ -923,6 +939,7 @@
     var d = Number(j.timelineDuration !== undefined ? j.timelineDuration : j.duration);
     if (isFinite(d) && d >= 1 && d <= 3600) { tl.duration = Math.max(d, 1); $("tlDuration").value = tl.duration; }
     tl.cues = scenes; tl.sel = -1; tl.activeIdx = -1; tl.pos = 0;
+    tl.markers = parseMarkers(j.markers);
     if (tl.playing) { tl.playing = false; stopAudio(); }
     // floor plan
     var planNote = "";
@@ -980,6 +997,7 @@
     ["btnRestoreDraft", "btnRestoreDraft2", "btnRestoreDraft3", "btnRestoreDraft4"].forEach(function (id) { var b = $(id); if (b) b.classList.toggle("hidden", !has); });
   }
   function markChanged() {
+    recordHistory();
     if (!autosaveReady || !window.CLAdmin || !CLAdmin.getRoom() || !CLAdmin.getSettings()) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(function () {
@@ -1065,6 +1083,7 @@
       applyActive(false);
       beatCheck(now);
       renderHead();
+      followPlayhead();
     }
     // detect room change -> load demo timeline
     if (window.CLAdmin) {
@@ -1073,7 +1092,8 @@
       if (visible && r && r !== lastRoom && CLAdmin.getSettings()) {
         lastRoom = r;
         tl.duration = 30; $("tlDuration").value = 30;
-        tl.cues = demoTimeline(); tl.pos = 0; tl.playing = false; tl.activeIdx = -1; tl.sel = -1;
+        tl.cues = demoTimeline(); tl.pos = 0; tl.playing = false; tl.activeIdx = -1; tl.sel = -1; tl.markers = [];
+        resetHistory();
         CLAdmin.setSimOverride(null);
         renderRuler(); renderCues(); renderHead(); drawWave();
         if (pendingProject) {
@@ -1090,6 +1110,201 @@
   requestAnimationFrame(tick);
   window.addEventListener("resize", function () { drawWave(); renderRuler(); });
 
+  // ================= v9 FCP-style timeline management =================
+  var hist = [], future = [], histBase = null, restoringHist = false;
+  function histSnap() { return JSON.stringify({ cues: tl.cues, markers: tl.markers, duration: tl.duration }); }
+  function resetHistory() { hist = []; future = []; histBase = histSnap(); restoringHist = false; updateHistButtons(); }
+  function recordHistory() {
+    if (restoringHist) return;
+    var cur = histSnap();
+    if (histBase === null) { histBase = cur; return; }
+    if (cur === histBase) return;
+    hist.push(histBase);
+    if (hist.length > 40) hist.shift();
+    future = [];
+    histBase = cur;
+    updateHistButtons();
+  }
+  function updateHistButtons() {
+    if ($("tlUndo")) $("tlUndo").disabled = !hist.length;
+    if ($("tlRedo")) $("tlRedo").disabled = !future.length;
+  }
+  function restoreSnap(str) {
+    var o = JSON.parse(str);
+    restoringHist = true;
+    tl.cues = o.cues; tl.markers = o.markers || [];
+    if (o.duration) { tl.duration = o.duration; $("tlDuration").value = tl.duration; }
+    tl.sel = -1; tl.activeIdx = -2;
+    histBase = histSnap();
+    renderRuler(); renderCues(); renderMarkers(); renderHead(); drawWave();
+    if (tl.mode === "sim") { tl.activeIdx = -2; applyActive(true); }
+    restoringHist = false;
+    updateHistButtons();
+    // persist restored state to autosave without recording history
+    var keep = restoringHist; restoringHist = true; markChanged(); restoringHist = keep;
+  }
+  function undo() {
+    recordHistory();
+    if (!hist.length) { tlMsg("실행취소할 작업이 없습니다."); return; }
+    future.push(histBase);
+    restoreSnap(hist.pop());
+    tlMsg("실행취소했습니다.");
+  }
+  function redo() {
+    if (!future.length) { tlMsg("다시실행할 작업이 없습니다."); return; }
+    hist.push(histBase);
+    restoreSnap(future.pop());
+    tlMsg("다시실행했습니다.");
+  }
+  function parseMarkers(arr) {
+    if (!Array.isArray(arr)) return [];
+    var out = [];
+    arr.slice(0, 500).forEach(function (m) {
+      var t = Number(m && typeof m === "object" ? (m.timeSec !== undefined ? m.timeSec : m.t) : m);
+      if (isFinite(t) && t >= 0) out.push({ id: uid(), t: Math.round(t * 10) / 10 });
+    });
+    out.sort(function (a, b) { return a.t - b.t; });
+    return out;
+  }
+  function renderMarkers() {
+    var box = $("tlMarkers"); if (!box) return;
+    box.textContent = "";
+    tl.markers.forEach(function (m) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "tl-marker";
+      b.style.left = (Math.min(m.t, tl.duration) / tl.duration * 100) + "%";
+      b.title = "마커 " + fmt(m.t) + " · 클릭: 이동 · 우클릭: 삭제";
+      b.setAttribute("aria-label", "마커 " + fmt(m.t));
+      b.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      b.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      b.addEventListener("click", function (e) { e.stopPropagation(); seekTo(m.t); });
+      b.addEventListener("contextmenu", function (e) { e.preventDefault(); e.stopPropagation(); removeMarker(m); });
+      box.appendChild(b);
+    });
+  }
+  function removeMarker(m) {
+    var i = tl.markers.indexOf(m); if (i < 0) return;
+    tl.markers.splice(i, 1); renderMarkers(); markChanged();
+    tlMsg("마커 " + fmt(m.t) + "을 삭제했습니다.");
+  }
+  function toggleMarker() {
+    var t = Math.round(tl.pos * 10) / 10;
+    var hit = null;
+    tl.markers.forEach(function (m) { if (Math.abs(m.t - t) < 0.05) hit = m; });
+    if (hit) { removeMarker(hit); return; }
+    tl.markers.push({ id: uid(), t: t });
+    tl.markers.sort(function (a, b) { return a.t - b.t; });
+    renderMarkers(); markChanged();
+    tlMsg("마커를 " + fmt(t) + "에 추가했습니다.");
+  }
+  function splitAtPlayhead() {
+    sortCues();
+    var t = Math.round(tl.pos * 10) / 10;
+    var idx = cueAt(t);
+    if (idx < 0) { tlMsg("재생 헤드 위치에 분할할 씬이 없습니다."); return; }
+    var c = tl.cues[idx];
+    if (Math.abs(c.start - t) < 0.05) { tlMsg("씬 시작 지점에서는 분할할 수 없습니다. 재생 헤드를 씬 안쪽으로 옮기세요."); return; }
+    var n = { id: uid(), start: t, label: (c.label + " 분할").slice(0, 30), command: clone(c.command || {}) };
+    tl.cues.splice(idx + 1, 0, n);
+    sortCues();
+    tl.sel = tl.cues.indexOf(n);
+    $("tlStart").value = n.start; $("tlLabel").value = n.label;
+    markFresh(n);
+    renderCues(); markChanged();
+    toast(fmt(t) + "에서 씬 분할됨 · " + n.label);
+  }
+  function setSnapOn(on) {
+    tl.snapOn = !!on;
+    var b = $("tlSnapToggle");
+    if (b) { b.classList.toggle("on", tl.snapOn); b.setAttribute("aria-pressed", tl.snapOn ? "true" : "false"); }
+    var tr = $("tlTrack"); if (tr) tr.classList.toggle("snap-off", !tl.snapOn);
+  }
+  function setSkimmer(on) {
+    tl.skimmer = !!on;
+    var b = $("tlSkimToggle");
+    if (b) { b.classList.toggle("on", tl.skimmer); b.setAttribute("aria-pressed", tl.skimmer ? "true" : "false"); }
+    if (!tl.skimmer && $("tlSkim")) $("tlSkim").classList.add("hidden");
+  }
+  function zoomFit() {
+    setZoom(1);
+    var sc = $("tlScroll"); if (sc) sc.scrollLeft = 0;
+    tlMsg("전체 보기로 맞췄습니다.");
+  }
+  function followPlayhead() {
+    if (tl.zoom <= 1) return;
+    var sc = $("tlScroll"); if (!sc) return;
+    var w = trackWidth(), vw = sc.clientWidth;
+    var x = tl.pos / tl.duration * w;
+    if (x < sc.scrollLeft + 20 || x > sc.scrollLeft + vw - 40) sc.scrollLeft = Math.max(0, x - vw * 0.25);
+  }
+  // skimmer
+  (function () {
+    var tr = $("tlTrack"), sk = $("tlSkim");
+    if (!tr || !sk) return;
+    tr.addEventListener("pointermove", function (e) {
+      if (!tl.skimmer || scrub || e.buttons) { return; }
+      var t = timeAtX(e.clientX);
+      sk.style.left = (t / tl.duration * 100) + "%";
+      $("tlSkimLabel").textContent = fmt(t);
+      sk.classList.toggle("flip", t / tl.duration > 0.92);
+      sk.classList.remove("hidden");
+    });
+    tr.addEventListener("pointerleave", function () { sk.classList.add("hidden"); });
+    tr.addEventListener("pointerdown", function () { sk.classList.add("hidden"); });
+  })();
+
+  if ($("tlUndo")) $("tlUndo").addEventListener("click", undo);
+  if ($("tlRedo")) $("tlRedo").addEventListener("click", redo);
+  if ($("tlSplit")) $("tlSplit").addEventListener("click", splitAtPlayhead);
+  if ($("tlDupBar")) $("tlDupBar").addEventListener("click", function () { $("tlDup").click(); });
+  if ($("tlDelBar")) $("tlDelBar").addEventListener("click", function () { $("tlDel").click(); });
+  if ($("tlMarker")) $("tlMarker").addEventListener("click", toggleMarker);
+  if ($("tlFit")) $("tlFit").addEventListener("click", zoomFit);
+  if ($("tlSnapToggle")) $("tlSnapToggle").addEventListener("click", function () { setSnapOn(!tl.snapOn); });
+  if ($("tlSkimToggle")) $("tlSkimToggle").addEventListener("click", function () { setSkimmer(!tl.skimmer); });
+  function toggleHelp(force) {
+    var pop = $("shortcutPop"); if (!pop) return;
+    var open = force !== undefined ? force : pop.classList.contains("hidden");
+    pop.classList.toggle("hidden", !open);
+    $("tlHelp").setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if ($("tlHelp")) $("tlHelp").addEventListener("click", function (e) { e.stopPropagation(); toggleHelp(); });
+  if ($("shortcutClose")) $("shortcutClose").addEventListener("click", function () { toggleHelp(false); });
+  document.addEventListener("pointerdown", function (e) {
+    var pop = $("shortcutPop");
+    if (pop && !pop.classList.contains("hidden") && !pop.contains(e.target) && e.target !== $("tlHelp")) toggleHelp(false);
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (!window.CLAdmin || !CLAdmin.getRoom() || $("panel").classList.contains("hidden")) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    var mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey && (e.code === "KeyZ" || e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      if (e.shiftKey) redo(); else undo();
+      return;
+    }
+    if (mod && !e.altKey && (e.code === "KeyY" || e.key === "y")) { e.preventDefault(); redo(); return; }
+    if (mod || e.altKey) return;
+    if (e.key === "Escape") { toggleHelp(false); return; }
+    if (e.shiftKey && e.code === "KeyZ") { e.preventDefault(); zoomFit(); return; }
+    if (e.shiftKey) return;
+    if (e.repeat) return;
+    if (e.code === "KeyN") { setSnapOn(!tl.snapOn); return; }
+    if (e.code === "KeyS") { setSkimmer(!tl.skimmer); return; }
+    if (e.code === "KeyB") { splitAtPlayhead(); return; }
+    if (e.code === "KeyM") { toggleMarker(); return; }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (tl.sel >= 0 && tl.cues[tl.sel]) { e.preventDefault(); $("tlDel").click(); }
+      return;
+    }
+    if (e.key === "?" || (e.shiftKey && e.code === "Slash")) { toggleHelp(); }
+  });
+  // re-render markers whenever ruler re-renders
+  var _renderRuler = renderRuler;
+  renderRuler = function () { _renderRuler(); renderMarkers(); };
+  updateHistButtons();
   window.CLTimeline = {
     onLiveState: function () {},
     jumpToScene: jumpToScene,
@@ -1099,8 +1314,10 @@
       return { pos: tl.pos, playing: tl.playing, cues: tl.cues.length, mode: tl.mode, duration: tl.duration, sel: tl.sel, activeIdx: tl.activeIdx,
         scenes: tl.cues.map(function (c) { return { start: c.start, label: c.label, effect: (c.command || {}).effect }; }),
         headLeft: $("tlHead").style.left, time: $("tlTime").textContent, snap: tl.snap, zoom: tl.zoom,
+        markers: tl.markers.map(function (m) { return m.t; }), undo: hist.length, redo: future.length, snapOn: tl.snapOn !== false, skimmer: tl.skimmer !== false,
         gridLines: $("tlGrid") ? $("tlGrid").children.length : 0, trackH: Math.round($("tlTrack").getBoundingClientRect().height), trackW: Math.round(trackWidth()),
         peaks: audio.peaks ? audio.peaks.length : 0, sections: audio.sections };
     }
+
   };
 })();
