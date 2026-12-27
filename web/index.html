@@ -230,6 +230,7 @@
 
 <!-- BOTTOM DOCK -->
 <section class="dock collapsed" id="dock">
+  <div id="dockResize" class="dock-resize" role="separator" aria-orientation="horizontal" title="위아래로 드래그하여 타임라인 높이 조절 · 더블클릭하면 기본 높이"></div>
   <div class="dock-bar">
     <button type="button" id="btnDockToggle" class="dock-toggle" aria-expanded="false">음악 · 씬 타임라인 <span class="chev">▾</span></button>
     <div class="transport-cluster compact" role="group" aria-label="타임라인 재생 제어">
@@ -272,6 +273,13 @@
         <label>길이(초) <input type="number" id="tlDuration" min="5" max="3600" step="1" value="30"></label>
         <label>속도 <select id="tlSpeed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option></select></label>
         <label class="check"><input type="checkbox" id="tlLoop"> 반복</label>
+        <span class="tr-sep"></span>
+        <label title="마우스 드래그 시 재생 헤드와 씬이 맞춰지는 간격 (Shift를 누르면 잠시 자유 이동)">눈금 간격 <select id="tlSnap"><option value="0.1">자유</option><option value="0.5">0.5초</option><option value="1" selected>1초</option><option value="2">2초</option></select></label>
+        <div class="zoom-ctl" role="group" aria-label="타임라인 확대/축소">
+          <button type="button" id="tlZoomOut" title="타임라인 축소">−</button>
+          <button type="button" id="tlZoomReset" title="확대 초기화 (1x)">1x</button>
+          <button type="button" id="tlZoomIn" title="타임라인 확대 (Ctrl/⌘ + 휠)">+</button>
+        </div>
       </div>
       <div class="fx-insert" role="group" aria-label="빠른 이펙트 추가">
         <span class="fx-insert-label">빠른 이펙트 추가</span>
@@ -288,12 +296,16 @@
         <button type="button" id="tlUpdateSel" disabled title="선택한 씬을 오른쪽 이펙트 설정의 현재 상태로 덮어쓰기">선택 씬 업데이트</button>
         <span class="muted small fx-insert-hint">타임라인 트랙을 더블클릭해도 그 위치에 현재 설정 씬이 추가됩니다</span>
       </div>
-      <div id="tlTrack" class="tl-track" title="클릭: 이동 · 더블클릭: 현재 설정 씬 추가">
+      <div id="tlScroll" class="tl-scroll">
+      <div id="tlTrack" class="tl-track" title="클릭·드래그: 재생 헤드 이동 (눈금 간격에 맞춤, Shift: 자유) · 더블클릭: 현재 설정 씬 추가">
+        <div id="tlGrid" class="tl-grid" aria-hidden="true"></div>
+        <div id="tlSnapGuide" class="tl-snap-guide hidden"></div>
         <div id="tlDragTip" class="tl-drag-tip hidden"></div>
         <canvas id="waveCanvas" class="wave-canvas" height="56"></canvas>
         <div id="tlRuler" class="tl-ruler"></div>
         <div id="tlCues" class="tl-cues"></div>
         <div id="tlHead" class="tl-head"></div>
+      </div>
       </div>
       <div class="scene-list-wrap">
         <div class="scene-list-head"><span>씬 (Scene) 목록</span><small class="muted">씬을 클릭하면 타임라인이 해당 시간으로 이동합니다 · 타임라인의 씬 블록은 드래그로 시간 조정 · 트랙 더블클릭으로 씬 추가</small></div>

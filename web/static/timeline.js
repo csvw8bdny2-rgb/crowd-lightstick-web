@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var tl = { cues: [], duration: 30, pos: 0, playing: false, speed: 1, loop: false, mode: "sim", lastTick: 0, activeIdx: -1, sel: -1 };
+  var tl = { cues: [], duration: 30, pos: 0, playing: false, speed: 1, loop: false, mode: "sim", lastTick: 0, activeIdx: -1, sel: -1, snap: 1, zoom: 1 };
   var audio = { ctx: null, buffer: null, source: null, analyser: null, startedAt: 0, offset: 0, name: "", peaks: null, sections: null, bpm: 0 };
   var liveBeatLast = 0, liveBeatOn = false, beatArmed = true, bassAvg = 0;
   var lastRoom = null;
@@ -58,15 +58,53 @@
   }
 
   // ---------------- rendering ----------------
+  // snap helpers: tl.snap is the grid interval in seconds (0.1 = free)
+  function snapT(t, free) {
+    var g = free ? 0.1 : (tl.snap || 0.1);
+    t = Math.round(t / g) * g;
+    t = Math.round(t * 10) / 10;
+    return Math.max(0, Math.min(tl.duration, t));
+  }
+  function trackWidth() { return $("tlTrack").getBoundingClientRect().width || 1; }
+  function timeAtX(clientX) {
+    var r = $("tlTrack").getBoundingClientRect();
+    return Math.max(0, Math.min(tl.duration, (clientX - r.left) / (r.width || 1) * tl.duration));
+  }
+  function niceStep(minPx) {
+    var pxPerSec = trackWidth() / tl.duration;
+    var steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+    for (var i = 0; i < steps.length; i++) if (steps[i] * pxPerSec >= minPx) return steps[i];
+    return 600;
+  }
+  function renderGrid() {
+    var g = $("tlGrid"); if (!g) return;
+    g.textContent = "";
+    var iv = tl.snap || 1;
+    var px = trackWidth() / tl.duration * iv;
+    // if grid lines would be denser than ~5px, draw every Nth interval
+    var mult = 1;
+    while (px * mult < 5) mult *= 2;
+    var major = niceStep(56);
+    var n = Math.floor(tl.duration / (iv * mult) + 1e-6);
+    for (var i = 0; i <= n; i++) {
+      var t = i * iv * mult;
+      var el = document.createElement("i");
+      var isMajor = Math.abs(t / major - Math.round(t / major)) < 1e-6;
+      el.className = "gl" + (isMajor ? " major" : "");
+      el.style.left = (t / tl.duration * 100) + "%";
+      g.appendChild(el);
+    }
+  }
   function renderRuler() {
+    renderGrid();
     var r = $("tlRuler"); r.textContent = "";
-    var step = tl.duration <= 30 ? 5 : tl.duration <= 90 ? 10 : tl.duration <= 300 ? 30 : 60;
+    var step = niceStep(56);
     for (var s = 0; s <= tl.duration + 1e-6; s += step) {
       var el = document.createElement("span");
       el.className = "tick";
       el.style.left = (s / tl.duration * 100) + "%";
-      var m = Math.floor(s / 60), ss = Math.floor(s % 60);
-      el.textContent = (m < 10 ? "0" : "") + m + ":" + (ss < 10 ? "0" : "") + ss;
+      var m = Math.floor(s / 60), ss = s - m * 60;
+      el.textContent = (m < 10 ? "0" : "") + m + ":" + (step < 1 ? (ss < 10 ? "0" : "") + ss.toFixed(1) : (Math.floor(ss) < 10 ? "0" : "") + Math.floor(ss));
       r.appendChild(el);
     }
   }
@@ -181,7 +219,7 @@
     el.addEventListener("pointerdown", function (e) {
       if (e.button !== 0) return;
       e.stopPropagation();
-      down = { x: e.clientX, start: c.start, moved: false, w: $("tlTrack").getBoundingClientRect().width || 1 };
+      down = { x: e.clientX, start: c.start, moved: false, w: trackWidth() };
       try { el.setPointerCapture(e.pointerId); } catch (err) {}
     });
     el.addEventListener("pointermove", function (e) {
@@ -191,17 +229,19 @@
       down.moved = true;
       el.classList.add("dragging");
       showDragTip(c.start);
-      var t = down.start + dx / down.w * tl.duration;
-      t = Math.max(0, Math.min(tl.duration, Math.round(t * 10) / 10));
+      var t = snapT(down.start + dx / down.w * tl.duration, e.shiftKey);
       c.start = t;
       el.style.left = (t / tl.duration * 100) + "%";
       el.textContent = mmss(t) + " " + c.label;
+      showDragTip(t);
+      showSnapGuide(t, !e.shiftKey && tl.snap > 0.1);
     });
     function up(e) {
       if (!down) return;
       var moved = down.moved; down = null;
       el.classList.remove("dragging");
       hideDragTip();
+      hideSnapGuide();
       if (moved) lastDragEnd = performance.now();
       if (moved) {
         sortCues();
@@ -217,7 +257,7 @@
       }
     }
     el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", function () { down = null; el.classList.remove("dragging"); hideDragTip(); });
+    el.addEventListener("pointercancel", function () { down = null; el.classList.remove("dragging"); hideDragTip(); hideSnapGuide(); });
     el.addEventListener("dblclick", function (e) { e.stopPropagation(); });
     el.addEventListener("click", function (e) { e.stopPropagation(); });
   }
@@ -230,6 +270,13 @@
     tip.classList.remove("hidden");
   }
   function hideDragTip() { var tip = $("tlDragTip"); if (tip) tip.classList.add("hidden"); }
+  function showSnapGuide(t, on) {
+    var g = $("tlSnapGuide"); if (!g) return;
+    if (!on) { g.classList.add("hidden"); return; }
+    g.style.left = (t / tl.duration * 100) + "%";
+    g.classList.remove("hidden");
+  }
+  function hideSnapGuide() { var g = $("tlSnapGuide"); if (g) g.classList.add("hidden"); }
 
   function syncTransport() {
     document.querySelectorAll("[data-tr=toggle]").forEach(function (b) {
@@ -483,6 +530,7 @@
   }
 
   // ---------------- timeline transport ----------------
+  var scrubLive = false;
   function applyActive(force) {
     var idx = cueAt(tl.pos);
     if (idx === tl.activeIdx && !force) return;
@@ -493,8 +541,10 @@
         var st = stateFromCue(cue, tl.pos);
         CLAdmin.setSimOverride(st, st.startedAtMs);
       } else CLAdmin.setSimOverride({ effect: "blackout", color: "#000000", startedAtMs: 0 }, 0);
-    } else if (cue && tl.playing) {
+    } else if (cue && (tl.playing || scrubLive)) {
       CLAdmin.send(cue.command);
+    } else if (!cue && scrubLive && tl.mode === "live") {
+      CLAdmin.send({ effect: "blackout" });
     }
     renderCues();
   }
@@ -572,15 +622,124 @@
     });
   });
 
-  // scrubbing
-  $("tlTrack").addEventListener("click", function (e) {
-    var r = $("tlTrack").getBoundingClientRect();
-    var t = Math.max(0, Math.min(tl.duration, (e.clientX - r.left) / r.width * tl.duration));
+  // scrubbing: click or drag on waveform / ruler / empty track moves the playhead (snapped)
+  function scrubTo(clientX, shift) {
+    var t = snapT(timeAtX(clientX), shift);
     tl.pos = t;
-    if (tl.playing) startAudio(t);
-    tl.activeIdx = -2; applyActive(true);
+    tl.activeIdx = -2;
+    scrubLive = tl.mode === "live";
+    applyActive(true);
+    scrubLive = false;
     renderHead();
+    showDragTip(t);
+    showSnapGuide(t, !shift && tl.snap > 0.1);
+  }
+  var scrub = null;
+  $("tlTrack").addEventListener("pointerdown", function (e) {
+    if (e.button !== 0 || e.target.closest(".tl-cue")) return;
+    if (!window.CLAdmin || !CLAdmin.getRoom()) return;
+    scrub = { id: e.pointerId, moved: false, x: e.clientX };
+    try { $("tlTrack").setPointerCapture(e.pointerId); } catch (err) {}
+    $("tlTrack").classList.add("scrubbing");
+    scrubTo(e.clientX, e.shiftKey);
+    e.preventDefault();
   });
+  $("tlTrack").addEventListener("pointermove", function (e) {
+    if (!scrub || e.pointerId !== scrub.id) return;
+    if (Math.abs(e.clientX - scrub.x) > 2) scrub.moved = true;
+    scrubTo(e.clientX, e.shiftKey);
+    // auto-scroll horizontally when zoomed and dragging near edges
+    var sc = $("tlScroll");
+    if (sc && tl.zoom > 1) {
+      var sr = sc.getBoundingClientRect();
+      if (e.clientX > sr.right - 24) sc.scrollLeft += 12;
+      else if (e.clientX < sr.left + 24) sc.scrollLeft -= 12;
+    }
+  });
+  function endScrub(e) {
+    if (!scrub || (e && e.pointerId !== scrub.id)) return;
+    if (tl.playing) { tl.lastTick = performance.now(); startAudio(tl.pos); }
+    if (scrub.moved) lastDragEnd = performance.now();
+    scrub = null;
+    $("tlTrack").classList.remove("scrubbing");
+    hideDragTip();
+    hideSnapGuide();
+  }
+  $("tlTrack").addEventListener("pointerup", endScrub);
+  $("tlTrack").addEventListener("pointercancel", endScrub);
+
+  // snap interval selector
+  if ($("tlSnap")) $("tlSnap").addEventListener("change", function () {
+    var v = parseFloat($("tlSnap").value);
+    tl.snap = (v === 0.1 || v === 0.5 || v === 1 || v === 2) ? v : 1;
+    renderRuler();
+  });
+
+  // zoom (widen / narrow tick spacing) + Ctrl/Meta + wheel
+  var ZOOMS = [1, 1.5, 2, 3, 4, 6, 8];
+  function setZoom(z, anchorClientX) {
+    z = Math.max(1, Math.min(8, z));
+    var sc = $("tlScroll");
+    var sr = sc.getBoundingClientRect();
+    var ax = anchorClientX !== undefined ? anchorClientX - sr.left : sr.width / 2;
+    var frac = (sc.scrollLeft + ax) / (trackWidth() || 1);
+    tl.zoom = z;
+    $("tlTrack").style.width = (z * 100) + "%";
+    if ($("tlZoomReset")) $("tlZoomReset").textContent = (Math.round(z * 10) / 10) + "x";
+    sc.scrollLeft = Math.max(0, frac * trackWidth() - ax);
+    renderRuler(); drawWave();
+  }
+  function zoomStep(dir) {
+    var i = 0;
+    for (var k = 0; k < ZOOMS.length; k++) if (Math.abs(ZOOMS[k] - tl.zoom) < 0.01) i = k;
+    if (dir > 0 && ZOOMS[i] < tl.zoom) { }
+    setZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + dir))]);
+  }
+  if ($("tlZoomIn")) $("tlZoomIn").addEventListener("click", function () { zoomStep(1); });
+  if ($("tlZoomOut")) $("tlZoomOut").addEventListener("click", function () { zoomStep(-1); });
+  if ($("tlZoomReset")) $("tlZoomReset").addEventListener("click", function () { setZoom(1); });
+  if ($("tlScroll")) $("tlScroll").addEventListener("wheel", function (e) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    var i = 0;
+    for (var k = 0; k < ZOOMS.length; k++) if (ZOOMS[k] <= tl.zoom + 0.01) i = k;
+    setZoom(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + (e.deltaY < 0 ? 1 : -1)))], e.clientX);
+  }, { passive: false });
+
+  // dock height resize handle (drag top border up/down)
+  (function () {
+    var h = $("dockResize"), dock = $("dock");
+    if (!h || !dock) return;
+    var KEY = "cl_tl_track_h";
+    function setH(px) {
+      px = Math.round(Math.max(80, Math.min(Math.max(120, window.innerHeight - 420), px)));
+      dock.style.setProperty("--tl-track-h", px + "px");
+      drawWave();
+      return px;
+    }
+    try { var saved = parseInt(localStorage.getItem(KEY), 10); if (saved >= 80) setH(saved); } catch (e) {}
+    var drag = null;
+    h.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      drag = { y: e.clientY, h: $("tlTrack").getBoundingClientRect().height || 112 };
+      dock.classList.add("resizing");
+      try { h.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    h.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      setH(drag.h + (drag.y - e.clientY));
+    });
+    function up() {
+      if (!drag) return;
+      drag = null; dock.classList.remove("resizing");
+      try { localStorage.setItem(KEY, String(Math.round($("tlTrack").getBoundingClientRect().height))); } catch (e) {}
+      window.dispatchEvent(new Event("resize"));
+    }
+    h.addEventListener("pointerup", up);
+    h.addEventListener("pointercancel", up);
+    h.addEventListener("dblclick", function () { dock.style.removeProperty("--tl-track-h"); try { localStorage.removeItem(KEY); } catch (e) {} drawWave(); });
+  })();
 
   $("tlTrack").addEventListener("dblclick", function (e) {
     if (e.target.closest(".tl-cue")) return;
@@ -929,7 +1088,7 @@
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
-  window.addEventListener("resize", drawWave);
+  window.addEventListener("resize", function () { drawWave(); renderRuler(); });
 
   window.CLTimeline = {
     onLiveState: function () {},
@@ -939,7 +1098,8 @@
     debug: function () {
       return { pos: tl.pos, playing: tl.playing, cues: tl.cues.length, mode: tl.mode, duration: tl.duration, sel: tl.sel, activeIdx: tl.activeIdx,
         scenes: tl.cues.map(function (c) { return { start: c.start, label: c.label, effect: (c.command || {}).effect }; }),
-        headLeft: $("tlHead").style.left, time: $("tlTime").textContent,
+        headLeft: $("tlHead").style.left, time: $("tlTime").textContent, snap: tl.snap, zoom: tl.zoom,
+        gridLines: $("tlGrid") ? $("tlGrid").children.length : 0, trackH: Math.round($("tlTrack").getBoundingClientRect().height), trackW: Math.round(trackWidth()),
         peaks: audio.peaks ? audio.peaks.length : 0, sections: audio.sections };
     }
   };
